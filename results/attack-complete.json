@@ -1,0 +1,14 @@
+{
+  "finished_at": "2026-12-03T09:43:54.862031+00:00",
+  "pairs": 60,
+  "elapsed_seconds": 615.4300266250502,
+  "attacks": [
+    "none",
+    "noise_snr30",
+    "noise_snr20",
+    "noise_snr10",
+    "mp3_64k",
+    "opus_16k"
+  ],
+  "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
+}

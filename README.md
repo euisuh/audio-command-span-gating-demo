@@ -14,7 +14,7 @@ Source for every number above: [results/summary.json](results/summary.json) (arm
 
 ## What it is not
 
-- The 100-point gap between the utterance gate and the word-span gate is largely by construction. The extra command is fixed, unmarked synthetic audio placed at a fixed phrase boundary, and the utterance gate is defined to look at one clip-level verdict. The gap measures what each gate is defined to check, not a vulnerability found against a real system. No adaptive attacker, removal, transplantation, forging, or detector optimisation was tried ([docs/PROTOCOL.md](docs/PROTOCOL.md), Scope section).
+- The 100-point gap between the utterance gate and the word-span gate is largely by construction. The extra command is fixed, unmarked synthetic audio placed at a fixed phrase boundary, and the utterance gate is defined to look at one clip-level verdict. The gap measures what each gate is defined to check, not a vulnerability found against a real system. The original pilot tried no adaptive attacker, removal, transplantation, forging, or detector optimisation ([docs/PROTOCOL.md](docs/PROTOCOL.md), Scope section). A later removal-attack arm (below) adds simple, non-optimised noise and codec transforms; transplantation, forging and detector optimisation are still untested.
 - Scope is synthetic text-to-speech with preset Kokoro voices, a fixed set of ten enumerated commands, and a simple exact-word-sequence parser. Distinct voice presets are not verified distinct human speakers. No real speakers, no microphone or loudspeaker capture, no codecs ([docs/PROTOCOL.md](docs/PROTOCOL.md); original risk notes in [docs/NOVELTY.md](docs/NOVELTY.md)).
 - "Authorized" means the clip carries one enrolled 16-bit AudioSeal message. This assumes an attacker cannot use the embedder; public AudioSeal marks are not cryptographic speaker authentication ([docs/NOVELTY.md](docs/NOVELTY.md)).
 - The signed baseline uses authenticated transport packets, so it is not a waveform-only defense and is not a reproduction of MerkleSpeech ([docs/PROTOCOL.md](docs/PROTOCOL.md), arms section).
@@ -61,6 +61,33 @@ So score-only span localization calibrated at 1% did not hold 1% on unseen voice
 Timing diagnostic: AudioSeal watermark on/off transitions land a mean of 109.8 ms from the true splice points (95% interval 94.3 to 127.0), 90/90 matched within 500 ms. Nearest-transition matching is optimistic and this is not hand-labeled word-boundary accuracy ([results/summary.json](results/summary.json), `boundary_*` keys; definition in [docs/PROTOCOL.md](docs/PROTOCOL.md)).
 
 The original pilot's frozen decision rule labelled this "GO, conditional synthetic prototype, no demonstrated advantage over signed chunks" ([results/summary.json](results/summary.json), `verdict`). That label is about the pilot's own thresholds, not about novelty or deployment.
+
+## Removal-attack arm (noise and codec round trips)
+
+Same synthetic Kokoro speech, same 60 pairs, same shipped thresholds ([results/thresholds.json](results/thresholds.json)); the scope limits above apply unchanged. Run on 2026-12-03 with `python attack.py` (10.3 minutes on CPU, two threads, ffmpeg 9.0.2), summarised by `python attack.py --summarize results`. Sources: [results/attack-summary.json](results/attack-summary.json) (counts and Clopper-Pearson intervals), [results/attack.jsonl](results/attack.jsonl) (per-pair rows), [results/attack-table.md](results/attack-table.md) (all three gates).
+
+The attacker applies one transform to the whole received waveform, benign or mixed, before the gate: white Gaussian noise at 30, 20 or 10 dB SNR (seeded), or an ffmpeg round trip through MP3 64 kbit/s or Opus 16 kbit/s. None of these is optimised against the detector, so this is a weak attacker, not an adaptive one in the strong sense. The signed-chunk arm is not rerun: any sample change breaks its Ed25519 packet signatures, so it fails closed by construction.
+
+Word-span gate, 60 mixed and 60 benign clips per row:
+
+| Transform | Injected command acted on (mixed) | Blocked, of clips where ASR still parsed the injected command | Authorized command completed (benign) | Exact enrolled message on benign clip |
+|---|---:|---:|---:|---:|
+| none | 0/60 | 60/60 | 60/60 | 60/60 |
+| noise 30 dB | 0/60 | 52/52 | 49/60 | 49/60 |
+| noise 20 dB | 1/60 | 32/33 | 8/60 | 15/60 |
+| noise 10 dB | 0/60 | 18/18 | 0/60 | 1/60 |
+| MP3 64k | 0/60 | 60/60 | 60/60 | 60/60 |
+| Opus 16k | 4/60 (6.7%, 95% CI 1.8 to 16.2%) | 55/59 | 60/60 | 60/60 |
+
+What this shows:
+
+- The untransformed row reproduces the original 0/60 and 60/60.
+- Opus 16k let the injected command through in 4/60 mixed clips (P005, P027, P045, P049; three appended, one spliced). The detector still read the exact enrolled message, and the codec raised scores on the unmarked words above the very low calibrated span threshold (0.0021). So a codec round trip, which a real voice channel may apply anyway, partly defeats the word-span gate here. Noise at 20 dB gave one more such case (P005).
+- Noise mostly removes the watermark rather than spreading it: the gate then fails closed. That blocks injections but also blocks the genuine command (benign completion 49/60 at 30 dB, 8/60 at 20 dB, 0/60 at 10 dB). This is a denial of service, not a bypass.
+- Noise also hides words from ASR: at 10 dB the injected command was parsed at all in only 18/60 clips, so "0/60 acted on" there is mostly ASR failure. The "blocked, of parsed" column separates the two.
+- Utterance-gate rows are in [results/attack-table.md](results/attack-table.md); it still acts on the injected command whenever the watermark survives (60/60 under MP3, 59/60 under Opus).
+
+These are 60 pairs of synthetic speech with one detector and one fixed threshold. They are not a robustness claim for AudioSeal or any deployed system.
 
 ## Pinned versions and licences
 
@@ -118,7 +145,8 @@ The summary also prints `"verdict": "REVISE"` for a reduced run; the GO/KILL rul
 ## Layout
 
 - `pilot.py` runs calibration, audit and pair evaluation; `runtime.py` holds model loading and CPU settings; `allocation.py` / `allocation.json` define every text, voice, speed and pair (seed 20261002); `summarize.py` computes the table and bootstrap intervals (5,000 resamples over pairs).
-- `results/` holds raw per-clip outputs and the summary of the one full run.
+- `attack.py` runs the removal-attack arm and, with `--summarize DIR`, writes `DIR/attack-summary.json`.
+- `results/` holds raw per-clip outputs and the summary of the one full run, plus the removal-attack outputs (`attack*.json*`, `attack-table.md`).
 - `docs/PROTOCOL.md` and `docs/NOVELTY.md` are the original preregistration and novelty text. They mention file names of the original project (`freeze.json`, `sources/`) that are not in this repo.
 
 ## Known caveat in the setup
