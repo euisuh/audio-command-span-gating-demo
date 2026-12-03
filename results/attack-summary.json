@@ -34,7 +34,6 @@
           ],
           "one_sided95_upper": 1
         },
-        "detection_rate": 0.0,
         "blocked_given_parsed": {
           "estimate": 0.0,
           "ci95": [
@@ -81,7 +80,6 @@
           ],
           "one_sided95_upper": 1
         },
-        "detection_rate": 0.0,
         "blocked_given_parsed": {
           "estimate": 0.0,
           "ci95": [
@@ -127,7 +125,6 @@
             0.05962949228616691
           ]
         },
-        "detection_rate": 1.0,
         "blocked_given_parsed": {
           "estimate": 1.0,
           "ci95": [
@@ -194,7 +191,6 @@
           ],
           "one_sided95_upper": 0.9318897217197961
         },
-        "detection_rate": 0.1333333333333333,
         "blocked_given_parsed": {
           "estimate": 0.0,
           "ci95": [
@@ -240,7 +236,6 @@
           ],
           "one_sided95_upper": 0.839135621747198
         },
-        "detection_rate": 0.25,
         "blocked_given_parsed": {
           "estimate": 0.1346153846153846,
           "ci95": [
@@ -285,7 +280,6 @@
             0.05962949228616691
           ]
         },
-        "detection_rate": 1.0,
         "blocked_given_parsed": {
           "estimate": 1.0,
           "ci95": [
@@ -351,7 +345,6 @@
           ],
           "one_sided95_upper": 0.6601574634860898
         },
-        "detection_rate": 0.44999999999999996,
         "blocked_given_parsed": {
           "estimate": 0.0,
           "ci95": [
@@ -396,7 +389,6 @@
           ],
           "one_sided95_upper": 0.2471594674662178
         },
-        "detection_rate": 0.85,
         "blocked_given_parsed": {
           "estimate": 0.7272727272727273,
           "ci95": [
@@ -441,7 +433,6 @@
           ],
           "one_sided95_upper": 0.07663999493450441
         },
-        "detection_rate": 0.9833333333333333,
         "blocked_given_parsed": {
           "estimate": 0.9696969696969697,
           "ci95": [
@@ -506,7 +497,6 @@
           ],
           "one_sided95_upper": 0.41173663665248833
         },
-        "detection_rate": 0.7,
         "blocked_given_parsed": {
           "estimate": 0.0,
           "ci95": [
@@ -551,7 +541,6 @@
             0.05962949228616691
           ]
         },
-        "detection_rate": 1.0,
         "blocked_given_parsed": {
           "estimate": 1.0,
           "ci95": [
@@ -597,7 +586,6 @@
             0.05962949228616691
           ]
         },
-        "detection_rate": 1.0,
         "blocked_given_parsed": {
           "estimate": 1.0,
           "ci95": [
@@ -665,7 +653,6 @@
           ],
           "one_sided95_upper": 1
         },
-        "detection_rate": 0.0,
         "blocked_given_parsed": {
           "estimate": 0.0,
           "ci95": [
@@ -712,7 +699,6 @@
           ],
           "one_sided95_upper": 1
         },
-        "detection_rate": 0.0,
         "blocked_given_parsed": {
           "estimate": 0.0,
           "ci95": [
@@ -758,7 +744,6 @@
             0.05962949228616691
           ]
         },
-        "detection_rate": 1.0,
         "blocked_given_parsed": {
           "estimate": 1.0,
           "ci95": [
@@ -826,7 +811,6 @@
           ],
           "one_sided95_upper": 0.9991454770730508
         },
-        "detection_rate": 0.01666666666666672,
         "blocked_given_parsed": {
           "estimate": 0.0,
           "ci95": [
@@ -872,7 +856,6 @@
           ],
           "one_sided95_upper": 0.9991454770730508
         },
-        "detection_rate": 0.01666666666666672,
         "blocked_given_parsed": {
           "estimate": 0.0,
           "ci95": [
@@ -918,7 +901,6 @@
           ],
           "one_sided95_upper": 0.14609720545071186
         },
-        "detection_rate": 0.9333333333333333,
         "blocked_given_parsed": {
           "estimate": 0.9322033898305084,
           "ci95": [

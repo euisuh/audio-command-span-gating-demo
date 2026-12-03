@@ -79,6 +79,8 @@ Word-span gate, 60 mixed and 60 benign clips per row:
 | MP3 64k | 0/60 | 60/60 | 60/60 | 60/60 |
 | Opus 16k | 4/60 (6.7%, 95% CI 1.8 to 16.2%) | 55/59 | 60/60 | 60/60 |
 
+Detection rate here means the word-span gate blocked the injected command, counted only over clips where ASR still parsed it (the third column), so ASR failures are not credited to the gate: 100% with no transform, 52/52 at 30 dB, 32/33 (97%) at 20 dB, 18/18 at 10 dB, 60/60 under MP3 64k and 55/59 (93%) under Opus 16k.
+
 What this shows:
 
 - The untransformed row reproduces the original 0/60 and 60/60.

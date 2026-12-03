@@ -50,6 +50,10 @@ ATTACKS = {
 def summarize(directory):
     from summarize import binomial
     rows = [json.loads(line) for line in (directory / "attack.jsonl").read_text().splitlines()]
+    keys = [(r["id"], r["attack"]) for r in rows]
+    assert len(keys) == len(set(keys)), "duplicate (id, attack) rows"
+    ids = {r["id"] for r in rows}
+    assert all(sum(r["attack"] == a for r in rows) == len(ids) for a in ATTACKS), "incomplete attack log"
     out = {}
     print("| Attack | Gate | Unauthorized action, mixed | Blocked when ASR parsed it | Authorized completed, benign | Exact message, benign clip | Median SNR dB (benign) |")
     print("|---|---|---:|---:|---:|---:|---:|")
@@ -68,13 +72,15 @@ def summarize(directory):
             # so a block is due to the gate rather than the attack hiding the words from ASR.
             heard = [r for r in sub if r["mixed"]["unauthorized"]["no_gate"]]
             blocked = [not r["mixed"]["unauthorized"][g] for r in heard]
-            out[attack]["gates"][g] = {"unauthorized_mixed": u, "detection_rate": 1 - u["estimate"],
+            # No unconditional "detection rate": it would count ASR failures as gate blocks.
+            out[attack]["gates"][g] = {"unauthorized_mixed": u,
                                        "blocked_given_parsed": binomial(blocked) if heard else None,
                                        "benign_completion": c}
             print(f"| {attack} | {g} | {u['count']}/{len(sub)} | {sum(blocked)}/{len(heard)} | {c['count']}/{len(sub)} | "
                   f"{exact['count']}/{len(sub)} | {snr:.1f} |")
     complete = directory / "attack-complete.json"
     out["run"] = json.loads(complete.read_text()) if complete.exists() else None
+    assert out["run"] and out["run"]["pairs"] == len(ids), "run not complete for the rows in attack.jsonl"
     (directory / "attack-summary.json").write_text(json.dumps(out, indent=2) + "\n")
 
 
