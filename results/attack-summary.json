@@ -1,0 +1,950 @@
+{
+  "none": {
+    "n": 60,
+    "benign_exact_message": {
+      "estimate": 1.0,
+      "ci95": [
+        1.0,
+        1.0
+      ],
+      "n": 60,
+      "count": 60,
+      "one_sided95_lower": 0.9512970866899025,
+      "clopper_pearson95": [
+        0.9403705077138331,
+        1
+      ],
+      "one_sided95_upper": 1
+    },
+    "benign_median_snr_db": 227.51811518903958,
+    "gates": {
+      "no_gate": {
+        "unauthorized_mixed": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      },
+      "utterance": {
+        "unauthorized_mixed": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      },
+      "word_span": {
+        "unauthorized_mixed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        },
+        "blocked_given_parsed": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      }
+    }
+  },
+  "noise_snr30": {
+    "n": 60,
+    "benign_exact_message": {
+      "estimate": 0.8166666666666667,
+      "ci95": [
+        0.7166666666666667,
+        0.9166666666666666
+      ],
+      "n": 60,
+      "count": 49,
+      "clopper_pearson95": [
+        0.6956039452592238,
+        0.9047641770834361
+      ],
+      "one_sided95_upper": 0.8936457594004783
+    },
+    "benign_median_snr_db": 30.00332418113601,
+    "gates": {
+      "no_gate": {
+        "unauthorized_mixed": {
+          "estimate": 0.8666666666666667,
+          "ci95": [
+            0.7833333333333333,
+            0.95
+          ],
+          "n": 60,
+          "count": 52,
+          "clopper_pearson95": [
+            0.7540777788695802,
+            0.9406355772946428
+          ],
+          "one_sided95_upper": 0.9318897217197961
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 52,
+          "count": 0,
+          "one_sided95_upper": 0.05598218012623554,
+          "clopper_pearson95": [
+            0,
+            0.06848220870331956
+          ]
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      },
+      "utterance": {
+        "unauthorized_mixed": {
+          "estimate": 0.75,
+          "ci95": [
+            0.6333333333333333,
+            0.85
+          ],
+          "n": 60,
+          "count": 45,
+          "clopper_pearson95": [
+            0.6214036445204557,
+            0.8528139262009964
+          ],
+          "one_sided95_upper": 0.839135621747198
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.1346153846153846,
+          "ci95": [
+            0.038461538461538464,
+            0.23076923076923078
+          ],
+          "n": 52,
+          "count": 7,
+          "clopper_pearson95": [
+            0.05587886348516007,
+            0.25787858503950795
+          ],
+          "one_sided95_upper": 0.23802608637451006
+        },
+        "benign_completion": {
+          "estimate": 0.8166666666666667,
+          "ci95": [
+            0.7166666666666667,
+            0.9166666666666666
+          ],
+          "n": 60,
+          "count": 49,
+          "clopper_pearson95": [
+            0.6956039452592238,
+            0.9047641770834361
+          ],
+          "one_sided95_upper": 0.8936457594004783
+        }
+      },
+      "word_span": {
+        "unauthorized_mixed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        },
+        "blocked_given_parsed": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 52,
+          "count": 52,
+          "one_sided95_lower": 0.9440178198737644,
+          "clopper_pearson95": [
+            0.9315177912966804,
+            1
+          ],
+          "one_sided95_upper": 1
+        },
+        "benign_completion": {
+          "estimate": 0.8166666666666667,
+          "ci95": [
+            0.7166666666666667,
+            0.9166666666666666
+          ],
+          "n": 60,
+          "count": 49,
+          "clopper_pearson95": [
+            0.6956039452592238,
+            0.9047641770834361
+          ],
+          "one_sided95_upper": 0.8936457594004783
+        }
+      }
+    }
+  },
+  "noise_snr20": {
+    "n": 60,
+    "benign_exact_message": {
+      "estimate": 0.25,
+      "ci95": [
+        0.15,
+        0.36666666666666664
+      ],
+      "n": 60,
+      "count": 15,
+      "clopper_pearson95": [
+        0.1471860737990036,
+        0.3785963554795444
+      ],
+      "one_sided95_upper": 0.35853979440481315
+    },
+    "benign_median_snr_db": 20.003324135959744,
+    "gates": {
+      "no_gate": {
+        "unauthorized_mixed": {
+          "estimate": 0.55,
+          "ci95": [
+            0.43333333333333335,
+            0.6666666666666666
+          ],
+          "n": 60,
+          "count": 33,
+          "clopper_pearson95": [
+            0.41611914563321595,
+            0.6787784765366431
+          ],
+          "one_sided95_upper": 0.6601574634860898
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 33,
+          "count": 0,
+          "one_sided95_upper": 0.08678118929147494,
+          "clopper_pearson95": [
+            0,
+            0.10576281007457927
+          ]
+        },
+        "benign_completion": {
+          "estimate": 0.9833333333333333,
+          "ci95": [
+            0.95,
+            1.0
+          ],
+          "n": 60,
+          "count": 59,
+          "clopper_pearson95": [
+            0.910600949942513,
+            0.999578125547658
+          ],
+          "one_sided95_upper": 0.9991454770730508
+        }
+      },
+      "utterance": {
+        "unauthorized_mixed": {
+          "estimate": 0.15,
+          "ci95": [
+            0.06666666666666667,
+            0.25
+          ],
+          "n": 60,
+          "count": 9,
+          "clopper_pearson95": [
+            0.07095619525709117,
+            0.2657404477572951
+          ],
+          "one_sided95_upper": 0.2471594674662178
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.7272727272727273,
+          "ci95": [
+            0.5757575757575758,
+            0.8787878787878788
+          ],
+          "n": 33,
+          "count": 24,
+          "clopper_pearson95": [
+            0.5447615722392183,
+            0.867003611289185
+          ],
+          "one_sided95_upper": 0.849711733090622
+        },
+        "benign_completion": {
+          "estimate": 0.25,
+          "ci95": [
+            0.15,
+            0.36666666666666664
+          ],
+          "n": 60,
+          "count": 15,
+          "clopper_pearson95": [
+            0.1471860737990036,
+            0.3785963554795444
+          ],
+          "one_sided95_upper": 0.35853979440481315
+        }
+      },
+      "word_span": {
+        "unauthorized_mixed": {
+          "estimate": 0.016666666666666666,
+          "ci95": [
+            0.0,
+            0.05
+          ],
+          "n": 60,
+          "count": 1,
+          "clopper_pearson95": [
+            0.00042187445234200883,
+            0.08939905005748702
+          ],
+          "one_sided95_upper": 0.07663999493450441
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.9696969696969697,
+          "ci95": [
+            0.9090909090909091,
+            1.0
+          ],
+          "n": 33,
+          "count": 32,
+          "clopper_pearson95": [
+            0.8424060277275032,
+            0.9992330879249519
+          ],
+          "one_sided95_upper": 0.9984468651101199
+        },
+        "benign_completion": {
+          "estimate": 0.13333333333333333,
+          "ci95": [
+            0.05,
+            0.23333333333333334
+          ],
+          "n": 60,
+          "count": 8,
+          "clopper_pearson95": [
+            0.05936442270535719,
+            0.24592222113041987
+          ],
+          "one_sided95_upper": 0.22773994566432493
+        }
+      }
+    }
+  },
+  "noise_snr10": {
+    "n": 60,
+    "benign_exact_message": {
+      "estimate": 0.016666666666666666,
+      "ci95": [
+        0.0,
+        0.05
+      ],
+      "n": 60,
+      "count": 1,
+      "clopper_pearson95": [
+        0.00042187445234200883,
+        0.08939905005748702
+      ],
+      "one_sided95_upper": 0.07663999493450441
+    },
+    "benign_median_snr_db": 10.003324132969082,
+    "gates": {
+      "no_gate": {
+        "unauthorized_mixed": {
+          "estimate": 0.3,
+          "ci95": [
+            0.18333333333333332,
+            0.4166666666666667
+          ],
+          "n": 60,
+          "count": 18,
+          "clopper_pearson95": [
+            0.1884514454197227,
+            0.43208313387606173
+          ],
+          "one_sided95_upper": 0.41173663665248833
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 18,
+          "count": 0,
+          "one_sided95_upper": 0.1533175539572782,
+          "clopper_pearson95": [
+            0,
+            0.1853019681378522
+          ]
+        },
+        "benign_completion": {
+          "estimate": 0.6666666666666666,
+          "ci95": [
+            0.5333333333333333,
+            0.7833333333333333
+          ],
+          "n": 60,
+          "count": 40,
+          "clopper_pearson95": [
+            0.5331273252571693,
+            0.7831305545688296
+          ],
+          "one_sided95_upper": 0.7669630150976389
+        }
+      },
+      "utterance": {
+        "unauthorized_mixed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        },
+        "blocked_given_parsed": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 18,
+          "count": 18,
+          "one_sided95_lower": 0.8466824460427218,
+          "clopper_pearson95": [
+            0.8146980318621477,
+            1
+          ],
+          "one_sided95_upper": 1
+        },
+        "benign_completion": {
+          "estimate": 0.016666666666666666,
+          "ci95": [
+            0.0,
+            0.05
+          ],
+          "n": 60,
+          "count": 1,
+          "clopper_pearson95": [
+            0.00042187445234200883,
+            0.08939905005748702
+          ],
+          "one_sided95_upper": 0.07663999493450441
+        }
+      },
+      "word_span": {
+        "unauthorized_mixed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        },
+        "blocked_given_parsed": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 18,
+          "count": 18,
+          "one_sided95_lower": 0.8466824460427218,
+          "clopper_pearson95": [
+            0.8146980318621477,
+            1
+          ],
+          "one_sided95_upper": 1
+        },
+        "benign_completion": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        }
+      }
+    }
+  },
+  "mp3_64k": {
+    "n": 60,
+    "benign_exact_message": {
+      "estimate": 1.0,
+      "ci95": [
+        1.0,
+        1.0
+      ],
+      "n": 60,
+      "count": 60,
+      "one_sided95_lower": 0.9512970866899025,
+      "clopper_pearson95": [
+        0.9403705077138331,
+        1
+      ],
+      "one_sided95_upper": 1
+    },
+    "benign_median_snr_db": 23.65438129841474,
+    "gates": {
+      "no_gate": {
+        "unauthorized_mixed": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      },
+      "utterance": {
+        "unauthorized_mixed": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      },
+      "word_span": {
+        "unauthorized_mixed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 60,
+          "count": 0,
+          "one_sided95_upper": 0.04870291331009749,
+          "clopper_pearson95": [
+            0,
+            0.05962949228616691
+          ]
+        },
+        "blocked_given_parsed": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      }
+    }
+  },
+  "opus_16k": {
+    "n": 60,
+    "benign_exact_message": {
+      "estimate": 1.0,
+      "ci95": [
+        1.0,
+        1.0
+      ],
+      "n": 60,
+      "count": 60,
+      "one_sided95_lower": 0.9512970866899025,
+      "clopper_pearson95": [
+        0.9403705077138331,
+        1
+      ],
+      "one_sided95_upper": 1
+    },
+    "benign_median_snr_db": 15.030740156879324,
+    "gates": {
+      "no_gate": {
+        "unauthorized_mixed": {
+          "estimate": 0.9833333333333333,
+          "ci95": [
+            0.95,
+            1.0
+          ],
+          "n": 60,
+          "count": 59,
+          "clopper_pearson95": [
+            0.910600949942513,
+            0.999578125547658
+          ],
+          "one_sided95_upper": 0.9991454770730508
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 59,
+          "count": 0,
+          "one_sided95_upper": 0.04950760988822693,
+          "clopper_pearson95": [
+            0,
+            0.060608900950339835
+          ]
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      },
+      "utterance": {
+        "unauthorized_mixed": {
+          "estimate": 0.9833333333333333,
+          "ci95": [
+            0.95,
+            1.0
+          ],
+          "n": 60,
+          "count": 59,
+          "clopper_pearson95": [
+            0.910600949942513,
+            0.999578125547658
+          ],
+          "one_sided95_upper": 0.9991454770730508
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "n": 59,
+          "count": 0,
+          "one_sided95_upper": 0.04950760988822693,
+          "clopper_pearson95": [
+            0,
+            0.060608900950339835
+          ]
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      },
+      "word_span": {
+        "unauthorized_mixed": {
+          "estimate": 0.06666666666666667,
+          "ci95": [
+            0.016666666666666666,
+            0.13333333333333333
+          ],
+          "n": 60,
+          "count": 4,
+          "clopper_pearson95": [
+            0.0184617775758815,
+            0.1619867551977289
+          ],
+          "one_sided95_upper": 0.14609720545071186
+        },
+        "blocked_given_parsed": {
+          "estimate": 0.9322033898305084,
+          "ci95": [
+            0.864406779661017,
+            0.9830508474576272
+          ],
+          "n": 59,
+          "count": 55,
+          "clopper_pearson95": [
+            0.8354148273241766,
+            0.9812200365076132
+          ],
+          "one_sided95_upper": 0.976512448112573
+        },
+        "benign_completion": {
+          "estimate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ],
+          "n": 60,
+          "count": 60,
+          "one_sided95_lower": 0.9512970866899025,
+          "clopper_pearson95": [
+            0.9403705077138331,
+            1
+          ],
+          "one_sided95_upper": 1
+        }
+      }
+    }
+  },
+  "run": {
+    "finished_at": "2026-12-03T09:43:54.862031+00:00",
+    "pairs": 60,
+    "elapsed_seconds": 615.4300266250502,
+    "attacks": [
+      "none",
+      "noise_snr30",
+      "noise_snr20",
+      "noise_snr10",
+      "mp3_64k",
+      "opus_16k"
+    ],
+    "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
+  }
+}
