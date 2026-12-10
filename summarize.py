@@ -1,12 +1,20 @@
 """Paired frozen analysis. Values stored as fractions unless named *_pp or *_ms."""
-from runtime import ROOT, sha
+# No runtime import: this script only reads JSON, so the shipped numbers can be rechecked
+# (and are, in CI) with scipy alone, without torch, AudioSeal or Kokoro.
 import argparse
+import hashlib
+from pathlib import Path
 import json
 import math
 import random
 from scipy.stats import beta
 
 ARMS = ["no_gate", "utterance", "word_span", "signed_chunks"]
+ROOT = Path(__file__).resolve().parent
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 DIR = ROOT / "out"
