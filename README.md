@@ -131,7 +131,7 @@ Full run, 100 calibration clips, 300 audit clips, 60 pairs (about 21 minutes in 
 .venv/bin/python summarize.py
 ```
 
-Outputs go to `out/` and the scripts refuse to overwrite it; delete `out/` to rerun. To recheck the shipped numbers without any models: `.venv/bin/python summarize.py --dir results` (rewrites `results/summary.json`; `git diff` should show no change).
+Outputs go to `out/` and the scripts refuse to overwrite it; delete `out/` to rerun. To recheck the shipped numbers without any models: `.venv/bin/python summarize.py --dir results` (rewrites `results/summary.json`; `git diff` should show no change). This needs only numpy and scipy, so `pip install numpy==2.5.3 scipy==1.18.1` is enough for that step.
 
 Expected output of the reduced run, from a fresh venv:
 
@@ -157,5 +157,9 @@ espeak-ng, used by Kokoro for phonemes, crashed here when the venv sat under a v
 
 ## CI
 
-GitHub Actions runs a syntax/undefined-name lint, byte-compilation and shellcheck on `fetch_kokoro.sh`. It does not install the pinned requirements or run `pilot.py --selfcheck`, because those import torch, AudioSeal and Kokoro.
+GitHub Actions runs a syntax/undefined-name lint, byte-compilation and shellcheck on `fetch_kokoro.sh`, then regenerates `results/summary.json` from the shipped raw rows with only numpy and scipy installed and fails if it differs from the committed file. It does not install the full pinned requirements or run `pilot.py --selfcheck` or `attack.py --summarize`, because those import torch, AudioSeal and Kokoro.
+
+## Citing
+
+[CITATION.cff](CITATION.cff) has the metadata for this repository (GitHub shows it under "Cite this repository"). For the ideas themselves, cite the prior work listed above.
 

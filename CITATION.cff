@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this code or its recorded results, cite it as below. Cite the prior work listed in the README for the underlying ideas."
+title: "Audio command-span gating demo"
+abstract: "A small CPU demonstration on synthetic speech comparing utterance-level and word-span AudioSeal watermark gating, and a signed-chunk baseline, for commands to a voice agent, with a removal-attack arm (noise and codec round trips)."
+type: software
+authors:
+  - given-names: Euisuh
+    family-names: Jeong
+repository-code: "https://github.com/euisuh/audio-command-span-gating-demo"
+license: MIT
+date-released: "2026-12-03"
+keywords:
+  - audio watermarking
+  - AudioSeal
+  - voice agents
+  - reproducibility
