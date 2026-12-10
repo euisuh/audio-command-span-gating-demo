@@ -17,6 +17,20 @@ jobs:
       - name: recheck shipped numbers (scipy only, no models)
         run: |
           pip install numpy==2.5.3 scipy==1.18.1
+          git show HEAD:results/summary.json > /tmp/committed.json
           python summarize.py --dir results
-          git diff --exit-code results/summary.json
+          # Floats can differ in the last bit between platforms (the shipped run was arm64 macOS), so compare with a tolerance.
+          python - <<'PY'
+          import json, math
+          def same(a, b):
+              if isinstance(a, float) or isinstance(b, float):
+                  return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
+              if isinstance(a, dict):
+                  return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+              if isinstance(a, list):
+                  return len(a) == len(b) and all(map(same, a, b))
+              return a == b
+          assert same(json.load(open("/tmp/committed.json")), json.load(open("results/summary.json"))), "results/summary.json changed"
+          print("results/summary.json matches the committed file")
+          PY
       # pilot.py --selfcheck imports torch, audioseal, kokoro-onnx; not run here to avoid the ~3 GB install and model downloads.
