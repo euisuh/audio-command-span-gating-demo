@@ -69,12 +69,13 @@ jobs:
           python span_gate.py --synth P022 --json > /tmp/span-gate.json
           python - <<'PY'
           import json
-          from gates import normalize, PATTERNS
+          from gates import normalize, PLAN
           with open("/tmp/span-gate.json") as stream:
               evidence = json.load(stream)
           assert evidence["id"] == "P022" and evidence["mode"] == "per-word"
           words = evidence["words"]
-          command = PATTERNS[evidence["authorized"]]
+          spec = next(pair for pair in PLAN["pairs"] if pair["id"] == evidence["id"])
+          command = [normalize(word) for word in spec["command_text"].split()]
           assert [normalize(w["word"]) for w in words[:len(command)]] == command
           assert all(isinstance(w["message_ok"], bool) for w in words)
           PY
