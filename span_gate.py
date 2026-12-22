@@ -14,13 +14,38 @@ MAX_FRAMES = MAX_SECONDS * MAX_SAMPLE_RATE
 HERE = Path(__file__).parent
 
 
-def show(inference, thresholds, legacy, as_json, metadata):
+def evaluate(inference, thresholds, *, required_action=None):
+    """Evaluate trusted per-word inference for a voice-agent integration."""
+    from gates import PATTERNS, matches
+
+    if required_action is not None and required_action not in PATTERNS:
+        raise ValueError(f"unknown action {required_action!r}")
+    evidence = gate_evidence(inference, thresholds, legacy=False)
+    evidence["required_action"] = required_action
+    if required_action is not None:
+        evidence["allowed"] = any(a["action"] == required_action for a in evidence["actions"])
+        evidence["reason"] = None
+        if not evidence["allowed"]:
+            words = inference["words"]
+            recognized = matches(words, [True] * len(words))
+            evidence["reason"] = ("word_evidence_rejected" if any(a["action"] == required_action for a in recognized)
+                                  else "action_not_recognized")
+    return evidence
+
+
+def gate_evidence(inference, thresholds, legacy):
     from gates import gate_table, matches
+
     rows = gate_table(inference, thresholds, legacy)
     actions = matches(inference["words"], [r["admitted"] for r in rows])
+    return {"mode": "legacy" if legacy else "per-word", "words": rows, "actions": actions}
+
+
+def show(inference, thresholds, legacy, as_json, metadata):
+    evidence = gate_evidence(inference, thresholds, legacy)
+    rows, actions = evidence["words"], evidence["actions"]
     if as_json:
-        print(json.dumps({"mode": "legacy" if legacy else "per-word", **metadata,
-                          "words": rows, "actions": actions}, indent=2))
+        print(json.dumps({**metadata, **evidence}, indent=2))
         return actions
     if metadata:
         print(f"{metadata['id']} {metadata['construction']} {metadata['condition']}: "
@@ -30,7 +55,9 @@ def show(inference, thresholds, legacy, as_json, metadata):
     for r in rows:
         score = "n/a" if r["score"] is None else f"{r['score']:.4f}"
         msg = {True: "ok", False: "no", None: "n/a"}[r["message_ok"]]
-        print(f"{r['start']:6.2f}-{r['end']:5.2f}  {r['word']:<14} score {score:>8}  "
+        timing = "-".join(f"{t:.2f}" if type(t) in (float, int) else "n/a"
+                          for t in (r["start"], r["end"]))
+        print(f"{timing:>12}  {r['word']:<14} score {score:>8}  "
               f"message {msg:<3}  {'ADMIT' if r['admitted'] else 'block'}")
     print("actions:", [a["action"] for a in actions] or "none")
     return actions
@@ -48,6 +75,8 @@ def read_audio(path):
 
 
 def main():
+    from gates import PATTERNS
+
     ap = argparse.ArgumentParser()
     ap.add_argument("audio", type=Path, nargs="?")
     ap.add_argument("--replay", metavar="ID", help="print the gate table for a shipped pair, e.g. P022 (no models)")
@@ -57,7 +86,7 @@ def main():
     ap.add_argument("--synth", metavar="ID", help="synthesize and gate the benign clip for an allocation ID")
     ap.add_argument("--thresholds", type=Path, help="override the replay directory threshold file")
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--require-action", metavar="ACTION",
+    ap.add_argument("--require-action", metavar="ACTION", choices=sorted(PATTERNS),
                     help="exit 3 if the action lacks admitted word indices (per-word runs only)")
     args = ap.parse_args()
     if sum(value is not None for value in (args.replay, args.synth, args.audio)) != 1:
@@ -86,7 +115,7 @@ def main():
         inference = infer_clip(args.audio)
         metadata, legacy = {}, False
     actions = show(inference, thresholds, legacy, args.json, metadata)
-    if args.require_action and (legacy or not any(a["action"] == args.require_action for a in actions)):
+    if args.require_action is not None and (legacy or not any(a["action"] == args.require_action for a in actions)):
         raise SystemExit(3)
 
 

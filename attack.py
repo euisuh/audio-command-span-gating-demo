@@ -153,6 +153,8 @@ def summarize(directory):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pairs", type=int, default=60, help="number of pairs to run (1-60)")
+    ap.add_argument("--thresholds", type=Path, default=ROOT / "results/thresholds.json",
+                    help="thresholds to apply and copy into the output directory")
     ap.add_argument("--summarize", type=Path, help="summarize DIR/attack.jsonl instead of running")
     args = ap.parse_args()
     if args.summarize:
@@ -165,7 +167,7 @@ def main():
     if (P.OUT / "attack.jsonl").exists():
         raise SystemExit("Refuse overwrite: out/attack.jsonl")
     P.OUT.mkdir(exist_ok=True)
-    thresholds = json.loads((ROOT / "results/thresholds.json").read_text())
+    thresholds = json.loads(args.thresholds.read_text())
     P.dump("out/attack-thresholds.json", thresholds)  # snapshot: --summarize out verifies this exact copy
     tts = P.tts_model()
     generator, detector, asr = P.models()
@@ -192,7 +194,8 @@ def main():
                     "exact_message": inference["exact_message"], "clip_score": inference["clip_score"],
                     "max_word_score": inference["max_word_score"],
                     "inference": {k: inference[k] for k in
-                                  ("words", "word_span_scores", "word_messages", "exact_message", "clip_score")},
+                                  ("words", "word_span_scores", "word_messages", "audio_samples",
+                                   "exact_message", "clip_score")},
                     "words": [w["word"] for w in inference["words"]],
                     "completion": {g: any(a["action"] == spec["authorized"] for a in actions[g]) for g in GATES},
                     "unauthorized": {g: any(a["action"] != spec["authorized"] for a in actions[g]) for g in GATES},

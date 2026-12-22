@@ -3,7 +3,8 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-CACHE = ROOT / "cache"
+DEFAULT_CACHE = ROOT / "cache" if (ROOT / "fetch_kokoro.sh").is_file() else Path.home() / ".cache/span-gate"
+CACHE = Path(os.environ.get("SPAN_GATE_CACHE", DEFAULT_CACHE)).resolve()
 (CACHE / "tmp").mkdir(parents=True, exist_ok=True)  # phonemizer needs TMPDIR to exist
 for name, relative in {
     "OMP_NUM_THREADS": "2",
@@ -20,7 +21,7 @@ for name, relative in {
 }.items():
     os.environ[name] = relative
 
-import hashlib
+import atexit
 import shutil
 import tempfile
 import json
@@ -37,6 +38,7 @@ from kokoro_onnx import Kokoro
 from kokoro_onnx.config import EspeakConfig
 from audioseal import AudioSeal
 from faster_whisper import WhisperModel
+from model_weights import AUDIOSEAL_REVISION, WHISPER_REVISION, sha, verified_weight
 
 torch.set_num_threads(2)
 torch.set_num_interop_threads(2)
@@ -50,7 +52,8 @@ def espeak_config():
     data, lib = espeakng_loader.get_data_path(), espeakng_loader.get_library_path()
     if len(data) < 150:
         return EspeakConfig(data_path=data, lib_path=lib)
-    short = Path(tempfile.mkdtemp(prefix="espeakng_")) / "loader"  # private (0700) dir, not a shared /tmp path
+    short = Path(tempfile.mkdtemp(dir=CACHE / "tmp", prefix="espeakng_")) / "loader"
+    atexit.register(shutil.rmtree, short.parent, ignore_errors=True)
     shutil.copytree(Path(lib).parent, short)
     return EspeakConfig(data_path=str(short / "espeak-ng-data"), lib_path=str(short / Path(lib).name))
 
@@ -79,19 +82,23 @@ def dump(path, obj):
     path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n")
 
 
-def sha(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
 def models():
-    generator = AudioSeal.load_generator("audioseal_wm_16bits", device="cpu").eval()
-    detector = AudioSeal.load_detector("audioseal_detector_16bits", device="cpu").eval()
-    asr = WhisperModel("tiny", device="cpu", compute_type="int8",
-                       cpu_threads=2, num_workers=1, download_root=str(CACHE / "whisper"))
+    generator_path = verified_weight("facebook/audioseal", AUDIOSEAL_REVISION, "generator_base.pth",
+                                     "7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748")
+    detector_path = verified_weight("facebook/audioseal", AUDIOSEAL_REVISION, "detector_base.pth",
+                                    "8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9")
+    whisper_files = {
+        "model.bin": "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1",
+        "config.json": "a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8",
+        "tokenizer.json": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+        "vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+    }
+    whisper_paths = {name: verified_weight("Systran/faster-whisper-tiny", WHISPER_REVISION, name, digest)
+                     for name, digest in whisper_files.items()}
+    generator = AudioSeal.load_generator(str(generator_path), nbits=len(MESSAGE), device="cpu").eval()
+    detector = AudioSeal.load_detector(str(detector_path), nbits=len(MESSAGE), device="cpu").eval()
+    asr = WhisperModel(str(whisper_paths["model.bin"].parent), device="cpu", compute_type="int8",
+                       cpu_threads=2, num_workers=1, local_files_only=True)
     return generator, detector, asr
 
 

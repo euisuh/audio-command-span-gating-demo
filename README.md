@@ -2,13 +2,22 @@
 
 [![ci](https://github.com/euisuh/audio-command-span-gating-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/euisuh/audio-command-span-gating-demo/actions/workflows/ci.yml)
 
-A small, runnable demonstration of one defensive idea for voice agents, built on synthetic speech. It is a demonstration of ideas that already exist in the literature. It makes no novelty claim and no claim about any deployed system.
+A voice agent can check the audio behind each recognized command word before acting. This demo compares an AudioSeal watermark check with clip-wide and signed-chunk checks on synthetic speech. Replay a saved example without downloading models.
+
+```sh
+pip install '.[light]'
+span-gate --replay P022
+```
+
+In that clip-level replay, the marked `MUSIC_STOP` command is admitted and the unmarked `DOOR_CLOSE` command is blocked. The table below identifies which rule produced each result.
 
 ## Try the per-word gate
 
-With the full install, `python span_gate.py --synth P022` synthesizes and marks one benign clip locally, then prints the verdict for each word. Use `python span_gate.py clip.wav` for your own audio. Input must have one or two channels, a sample rate from 8 to 48 kHz, and a duration of at most 120 seconds.
+With the full install, `span-gate --synth P022` synthesizes and marks one benign clip locally, then prints the verdict for each word. Use `span-gate clip.wav` for your own audio. Input must have one or two channels, a sample rate from 8 to 48 kHz, and a duration of at most 120 seconds.
 
 A voice-agent wrapper can use `python span_gate.py clip.wav --json --require-action MUSIC_STOP`. The JSON includes word timestamps, admission verdicts and the word indices that support each action. Exit status 0 means the requested action has per-word evidence. Exit status 3 means the wrapper should decline the action. Treat any other nonzero status as a processing failure.
+
+In Python, `span_gate.evaluate(inference, thresholds, required_action="MUSIC_STOP")` returns an `allowed` verdict and its word and action evidence. Declines distinguish `action_not_recognized` from `word_evidence_rejected`. Pass output from your trusted inference pipeline or from `span_gate.infer_clip(path)` with the full install. Use the same threshold file as the CLI.
 
 ## What the legacy experiment shows
 
@@ -29,6 +38,8 @@ Source for every number above: [results/summary.json](results/summary.json) (arm
 - The 100-point gap between the utterance gate and the word-span gate is largely by construction. The extra command is fixed, unmarked synthetic audio placed at a fixed phrase boundary, and the utterance gate is defined to look at one clip-level verdict. The gap measures what each gate is defined to check, not a vulnerability found against a real system. The original pilot tried no adaptive attacker, removal, transplantation, forging, or detector optimisation ([docs/PROTOCOL.md](docs/PROTOCOL.md), Scope section). A later removal-attack arm (below) adds simple, non-optimised noise and codec transforms; transplantation, forging and detector optimisation are still untested.
 - Scope is synthetic text-to-speech with preset Kokoro voices, a fixed set of ten enumerated commands, and a simple exact-word-sequence parser. Distinct voice presets are not verified distinct human speakers. No real speakers, no microphone or loudspeaker capture, no codecs ([docs/PROTOCOL.md](docs/PROTOCOL.md); original risk notes in [docs/NOVELTY.md](docs/NOVELTY.md)).
 - "Authorized" means the clip carries one enrolled 16-bit AudioSeal message. This assumes an attacker cannot use the embedder; public AudioSeal marks are not cryptographic speaker authentication ([docs/NOVELTY.md](docs/NOVELTY.md)).
+- The fixed message supplies no session, position, or word-order binding. The waveform gate accepts rearranged marked speech whenever ASR recognizes a listed command and each word still passes both checks. The signed-chunk gate verifies the original positions and sequence of its chunks.
+- ASR assigns the timestamps used to locate each word. Alignment errors can shift a short word's span into adjacent marked speech. The live gate requires both padded and unpadded localization scores to clear the threshold and checks the unpadded span length. This still depends on ASR alignment.
 - The signed baseline uses authenticated transport packets (each signs session, index, chunk count and the previous chunk's hash, so dropped, truncated or reordered chunk sets fail closed; the shipped run's packets predate the count and hash fields), so it is not a waveform-only defense and is not a reproduction of MerkleSpeech ([docs/PROTOCOL.md](docs/PROTOCOL.md), arms section).
 - 60 pairs is small. The zero-harm count has an exact one-sided 95% upper bound of 4.87% under independent trials ([results/summary.json](results/summary.json)).
 
@@ -115,7 +126,7 @@ Packets are reassembled by signed index, so arrival order does not matter; dropp
 
 Python 3.14.7 on arm64 macOS, CPU only, two threads. All pins are in [requirements.txt](requirements.txt); the ones that matter: audioseal 0.2.0, torch 2.14.1, faster-whisper 1.2.1, ctranslate2 4.8.2, kokoro-onnx 0.4.7, onnxruntime 1.30.0, numpy 2.5.3, scipy 1.18.1, cryptography 50.0.2. Other platforms or Python versions may need different pins and were not tested.
 
-Models (downloaded at run time, not in this repo; SHA-256 of the Kokoro files is checked in [fetch_kokoro.sh](fetch_kokoro.sh)):
+Models are downloaded separately. The runtime pins the AudioSeal and Whisper revisions and checks SHA-256 on the downloaded or cached files before loading them. The Kokoro fetch script checks both assets before installing them in the cache.
 
 | Component | Used for | Licence (from the upstream pages linked) |
 |---|---|---|
@@ -137,7 +148,18 @@ python span_gate.py --replay P022 --json  # legacy replay evidence as one JSON o
 python -m pytest -q test_gates.py      # gate logic, replay, and the shipped-data recheck
 ```
 
-Full install:
+Full install on Python 3.12 or newer from a checkout:
+
+```sh
+pip install '.[full]'
+export SPAN_GATE_CACHE="$PWD/cache"
+./fetch_kokoro.sh
+span-gate --synth P022 --json --require-action MUSIC_STOP
+```
+
+Use a virtual environment to keep these dependencies isolated. Source runs default to the checkout's `cache/` directory. The installed CLI defaults to `~/.cache/span-gate`; set `SPAN_GATE_CACHE` so the fetch script and CLI share a directory.
+
+Frozen reproduction install for arm64 macOS:
 
 ```sh
 python3.14 -m venv .venv
@@ -184,11 +206,11 @@ The summary also prints `"verdict": "REVISE"` for a reduced run; the GO/KILL rul
 
 ## Known caveat in the setup
 
-espeak-ng, used by Kokoro for phonemes, crashed here when the venv sat under a very long path (194 characters; 159 worked). `runtime.py` works around it by running from a short copy under `/tmp` when the path is long.
+espeak-ng, used by Kokoro for phonemes, crashed here when the venv sat under a very long path (194 characters; 159 worked). `runtime.py` uses a private copy under the model cache's `tmp/` directory for long paths and removes it on normal process exit.
 
 ## CI
 
-GitHub Actions runs a syntax/undefined-name lint, byte-compilation and shellcheck on `fetch_kokoro.sh`; the gate tests (`pytest test_gates.py`, covering the parser, per-word spans and the signed-chunk chain with dropped, truncated and relabelled chunks); regenerates `results/summary.json` and fails if it differs from the committed file; regenerates `allocation.json`, `results/attack-table.md` and `docs/figure.svg` and fails on any diff. All of this runs with numpy, scipy, cryptography and pytest, without torch, AudioSeal or Kokoro. A separate Linux smoke job runs weekly and on manual dispatch. It installs the full dependency set, caches model files and checks the transcript and per-word evidence for the benign P022 demo.
+GitHub Actions runs Ruff, byte compilation, ShellCheck and `pytest test_gates.py`. It re-derives `results/summary.json`, regenerates `allocation.json`, `results/attack-table.md` and `docs/figure.svg`, and checks them against the committed outputs. The scheduled and manually dispatched Linux smoke job installs the full extra on Python 3.12 and requires P022 to admit `MUSIC_STOP` with the expected command words. Its first verified Linux run is pending.
 
 ## Citing
 

@@ -1,0 +1,64 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "audio-command-span-gating-demo"
+version = "0.1.0"
+description = "Synthetic audio command gating with AudioSeal and ASR word spans"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = ["numpy>=1.26", "cryptography>=44"]
+
+[project.optional-dependencies]
+light = ["scipy>=1.12", "pytest>=8"]
+full = [
+  "audioseal==0.2.0",
+  "espeakng-loader>=0.2.4",
+  "faster-whisper>=1.2.1",
+  "huggingface-hub>=0.34",
+  "kokoro-onnx>=0.4.7",
+  "onnxruntime>=1.20",
+  "scipy>=1.12",
+  "soundfile>=0.13",
+  "torch>=2.6",
+]
+
+[project.scripts]
+span-gate = "span_gate:main"
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+  "CITATION.cff",
+  "LICENSE",
+  "README.md",
+  "allocation.json",
+  "allocation.py",
+  "attack.py",
+  "docs",
+  "fetch_kokoro.sh",
+  "gates.py",
+  "model_weights.py",
+  "pilot.py",
+  "plot.py",
+  "results",
+  "runtime.py",
+  "span_gate.py",
+  "summarize.py",
+  "test_gates.py",
+  "requirements-light.txt",
+  "requirements.txt",
+]
+
+[tool.hatch.build.targets.wheel]
+only-include = [
+  "allocation.json",
+  "gates.py",
+  "model_weights.py",
+  "pilot.py",
+  "results/pairs.jsonl",
+  "results/thresholds.json",
+  "runtime.py",
+  "span_gate.py",
+]

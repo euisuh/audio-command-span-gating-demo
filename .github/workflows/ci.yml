@@ -21,7 +21,7 @@ jobs:
       - name: lint (syntax errors, undefined names)
         run: pip install ruff && ruff check --select E9,F63,F7,F82 .
       - name: compile
-        run: python -m py_compile allocation.py attack.py gates.py pilot.py plot.py runtime.py span_gate.py summarize.py
+        run: python -m py_compile allocation.py attack.py gates.py model_weights.py pilot.py plot.py runtime.py span_gate.py summarize.py
       - name: shell
         run: shellcheck fetch_kokoro.sh
       - name: recheck shipped numbers (scipy only, no models)
@@ -57,16 +57,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: "3.12"
       - uses: actions/cache@v4
         with:
           path: cache/
-          key: models-linux-${{ hashFiles('requirements.txt', 'fetch_kokoro.sh', 'runtime.py') }}
-      - run: pip install -r requirements.txt
+          key: models-linux-${{ hashFiles('pyproject.toml', 'fetch_kokoro.sh', 'model_weights.py', 'runtime.py') }}
+      - run: pip install 'torch>=2.6' --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install '.[full]'
       - run: ./fetch_kokoro.sh
       - name: Synthesize and gate one benign clip
+        env:
+          SPAN_GATE_CACHE: ${{ github.workspace }}/cache
         run: |
-          python span_gate.py --synth P022 --json > /tmp/span-gate.json
+          span-gate --synth P022 --require-action MUSIC_STOP --json > /tmp/span-gate.json
           python - <<'PY'
           import json
           from gates import normalize, PLAN
@@ -78,4 +81,7 @@ jobs:
           command = [normalize(word) for word in spec["command_text"].split()]
           assert [normalize(w["word"]) for w in words[:len(command)]] == command
           assert all(isinstance(w["message_ok"], bool) for w in words)
+          support = [a["word_indices"] for a in evidence["actions"] if a["action"] == "MUSIC_STOP"]
+          assert [1, 2] in support  # "stop music" is the parser pattern within "Please stop music."
+          assert all(w["admitted"] for w in words[:len(command)])
           PY

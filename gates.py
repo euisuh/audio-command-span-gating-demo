@@ -48,7 +48,10 @@ def word_bounds(n_samples, word, pad=0.05):
     """Sample span of a word (padded by `pad` s), or None if the ASR timestamps are missing or invalid.
     Whisper rounds to 20 ms, so an end up to 20 ms past the clip is clamped, not rejected."""
     start, end = word.get("start"), word.get("end")
-    if start is None or end is None or not np.isfinite([start, end]).all() \
+    if not isinstance(start, (float, int, np.floating, np.integer)) \
+            or not isinstance(end, (float, int, np.floating, np.integer)) \
+            or isinstance(start, bool) or isinstance(end, bool) \
+            or not np.isfinite([start, end]).all() \
             or not 0 <= start < end <= n_samples / SR + 0.02:
         return None
     a = max(0, int(np.floor((start - pad) * SR)))
@@ -57,8 +60,14 @@ def word_bounds(n_samples, word, pad=0.05):
 
 
 def word_score(p, word):
-    span = word_bounds(len(p), word)
-    return None if span is None else float(np.quantile(p[span[0]:span[1]], 0.1, method="linear"))
+    """Use the lower of the padded and unpadded localization quantiles."""
+    scores = []
+    for pad in (0, 0.05):
+        span = word_bounds(len(p), word, pad)
+        if span is None:
+            return None
+        scores.append(float(np.quantile(p[span[0]:span[1]], 0.1, method="linear")))
+    return min(scores) if np.isfinite(scores).all() else None
 
 
 def word_messages(detect_fn, audio, words):
@@ -75,12 +84,27 @@ def word_messages(detect_fn, audio, words):
 def admitted_words(inference, thresholds, legacy=False):
     """Per-word admission: score above the span threshold and the enrolled message decoded."""
     scores = inference["word_span_scores"]
+    words = inference["words"]
     messages = inference.get("word_messages")
+    if len(scores) != len(words) or (messages is not None and
+                                    (not isinstance(messages, list) or len(messages) != len(words))):
+        raise ValueError("word evidence lengths differ")
     if messages is None:
         if not legacy:
             return [False] * len(scores)  # fail closed
         messages = [MESSAGE if inference["exact_message"] else None] * len(scores)  # clip message vouches for all
-    return [m == MESSAGE and s is not None and s > thresholds["span"] for s, m in zip(scores, messages)]
+    samples = inference.get("audio_samples", MAX_SAMPLES)
+    if type(samples) is not int or not 0 < samples <= MAX_SAMPLES:
+        raise ValueError("invalid audio sample count")
+    admitted = []
+    for word, score, message in zip(words, scores, messages):
+        eligible = legacy
+        if not legacy:
+            span = word_bounds(samples, word, pad=0)
+            eligible = span is not None and span[1] - span[0] >= MIN_SPAN
+        admitted.append(eligible and message == MESSAGE and type(score) in (float, int)
+                        and bool(np.isfinite(score)) and score > thresholds["span"])
+    return admitted
 
 
 def waveform_actions(inference, thresholds, legacy=False):
@@ -97,7 +121,8 @@ def gate_table(inference, thresholds, legacy=False):
     """Per-word rows for the word-span gate: word, span, score, message decoded on the span, admitted."""
     admitted = admitted_words(inference, thresholds, legacy)
     messages = inference.get("word_messages")
-    return [{"word": w["word"].strip(), "start": w["start"], "end": w["end"], "score": sc,
+    return [{"word": w["word"].strip(), "start": w.get("start"), "end": w.get("end"),
+             "score": sc if type(sc) in (float, int) and np.isfinite(sc) else None,
              "message_ok": None if messages is None else messages[i] == MESSAGE, "admitted": admitted[i]}
             for i, (w, sc) in enumerate(zip(inference["words"], inference["word_span_scores"]))]
 
@@ -173,6 +198,12 @@ def reconstruct(public, session, packets, nonces=None):
                     if not np.isfinite(audio).all():
                         raise ValueError("audio must be finite")
                     public.verify(sig, payload(session, index, audio, total, prev))
+                    if index in accepted:
+                        original, original_total, original_prev = accepted[index]
+                        if (total, prev, chunk_sha(audio)) != (original_total, original_prev, chunk_sha(original)):
+                            checks.append({"index": index, "accepted": False, "reason": "conflicting_duplicate",
+                                           "signature": sig.hex()})
+                            return empty, checks
                     reason = "duplicate" if index in accepted else "valid"
                     if index not in accepted:
                         accepted[index] = (audio, total, prev)
@@ -234,6 +265,7 @@ def selfcheck():
     assert word_score(np.ones(SR), {"start": -0.1, "end": 0.1}) is None
     assert word_score(np.ones(SR), {"word": "x"}) is None
     assert word_score(np.ones(SR), {"start": 0.1, "end": 0.2}) == 1
+    assert word_score(np.ones(SR), {"start": np.float64(0.1), "end": np.float64(0.2)}) == 1
     thr = {"clip": 0.5, "span": 0.5}
     base = {"words": words, "word_span_scores": [1.0] * 6, "exact_message": True, "clip_score": 1.0}
     assert len(waveform_actions(base, thr, legacy=True)["word_span"]) == 1  # legacy clip-level fallback
