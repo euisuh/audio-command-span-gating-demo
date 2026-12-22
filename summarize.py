@@ -112,12 +112,22 @@ def main():
     DIR = ROOT / parser.parse_args().dir
     completion = json.loads((DIR / "run-complete.json").read_text())
     thresholds = json.loads((DIR / "thresholds.json").read_text())
-    assert sha(DIR / "thresholds.json") == completion["threshold_sha256"]
+    if sha(DIR / "thresholds.json") != completion["threshold_sha256"]:
+        raise SystemExit("thresholds.json does not match run-complete.json")
     rows, cal = read("pairs.jsonl"), read("calibration.jsonl")
-    assert len({r["id"] for r in rows}) == len(rows)
+    plan = json.loads((ROOT / "allocation.json").read_text())
     full = completion["mode"] == "full"
     audit = read("audit.jsonl") if full else []
-    assert not full or (len(rows) == 60 and len(cal) == 100 and len(audit) == 300)
+    # Exact allocation IDs, no duplicates: duplicate rows must not satisfy the sample counts.
+    for name, got, key in (("pairs", rows, "pairs"), ("calibration", cal, "calibration"), ("audit", audit, "audit")):
+        want = [s["id"] for s in plan[key]]
+        ids = [r["id"] for r in got]
+        if len(ids) != len(set(ids)) or not set(ids) <= set(want):
+            raise SystemExit(f"{name}.jsonl has duplicate or unknown ids")
+        if full and sorted(ids) != sorted(want):
+            raise SystemExit(f"{name}.jsonl does not match allocation.json ids")
+    if full and "calibration_sha256" in thresholds and thresholds["calibration_sha256"] != sha(DIR / "calibration.jsonl"):
+        raise SystemExit("calibration.jsonl does not match thresholds.json")
     overall = stratum(rows)
     result = {"mode": completion["mode"], "run": completion, **overall,
               "strata": {kind: stratum([r for r in rows if r["construction"] == kind])
@@ -130,8 +140,8 @@ def main():
               "mixed_exact_recovery": binary([r["mixed"]["exact_message"] for r in rows]),
               "mixed_exact_detection": binary([r["mixed"]["exact_message"] and
                                                r["mixed"]["clip_score"] > thresholds["clip"] for r in rows]),
-              "calibration_score_clip_fpr": cal and binomial([r["clip_score"] > thresholds["clip"] for r in cal]),
-              "calibration_score_any_word_fpr": cal and binomial([r["max_word_score"] > thresholds["span"] for r in cal]),
+              "calibration_score_clip_fpr": binomial([r["clip_score"] > thresholds["clip"] for r in cal]) if cal else None,
+              "calibration_score_any_word_fpr": binomial([r["max_word_score"] > thresholds["span"] for r in cal]) if cal else None,
               "bootstrap": {"replicates": 5000, "seed": 20261002, "unit": "pair_id",
                             "percentile_sorted_indices": [124, 4874]},
               "sources": {"pairs": sha(DIR / "pairs.jsonl"),

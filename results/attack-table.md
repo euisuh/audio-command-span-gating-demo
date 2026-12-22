@@ -1,8 +1,8 @@
-| Attack | Gate | Unauthorized action, mixed | Blocked when ASR parsed it | Authorized completed, benign | Exact message, benign clip | Median SNR dB (benign) |
+| Attack | Gate | Unauthorized action, mixed | Blocked when ASR parsed it | Authorized completed, benign | Exact message, benign clip | Median SNR dB (benign, unaligned) |
 |---|---|---:|---:|---:|---:|---:|
-| none | no_gate | 60/60 | 0/60 | 60/60 | 60/60 | 227.5 |
-| none | utterance | 60/60 | 0/60 | 60/60 | 60/60 | 227.5 |
-| none | word_span | 0/60 | 60/60 | 60/60 | 60/60 | 227.5 |
+| none | no_gate | 60/60 | 0/60 | 60/60 | 60/60 | n/a |
+| none | utterance | 60/60 | 0/60 | 60/60 | 60/60 | n/a |
+| none | word_span | 0/60 | 60/60 | 60/60 | 60/60 | n/a |
 | noise_snr30 | no_gate | 52/60 | 0/52 | 60/60 | 49/60 | 30.0 |
 | noise_snr30 | utterance | 45/60 | 7/52 | 49/60 | 49/60 | 30.0 |
 | noise_snr30 | word_span | 0/60 | 52/52 | 49/60 | 49/60 | 30.0 |
