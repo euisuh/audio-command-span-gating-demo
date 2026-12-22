@@ -2,6 +2,8 @@
 
 Original preregistration text from the research pilot this demo was extracted from. It was written before the run; file names such as freeze.json and sources/ refer to the original project, not to this repository. The demo repository drops the freeze-hash checks.
 
+The current implementation keeps the allocation and parser. It scores each word using the lower of the padded and unpadded 10th percentiles, decodes the exact message on the unpadded span, and requires at least 80 ms of in-clip samples. Recorded inference includes the clip sample count. The fixed message supplies no ordering or session guarantee. Signed chunks separately verify the session and a complete hash-linked sequence.
+
 ## Scope and hypothesis
 
 Test a defensive authorization prototype: does word-span admission reduce unauthorized sandbox actions by at least 15 percentage points versus utterance admission, with at most 5 points loss of benign completion? Attacker may concatenate fixed unmarked extra commands beside genuine marked speech or insert them at one fixed phrase boundary. No adversarial search, detector/ASR optimization, retries to improve recognition, removal, transplantation, or forging. Issuer enrollment is a pinned 16-bit message, 1010010110100101. This is conditional enrollment, not cryptographic authentication of a human or secure deployment. Public AudioSeal embedding would invalidate the assumed inability to issue authorized marks. [AudioSeal API](https://github.com/facebookresearch/audioseal).

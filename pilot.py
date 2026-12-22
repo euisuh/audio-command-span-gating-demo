@@ -38,7 +38,7 @@ def audio_file(name, audio):
     path = CACHE / "audio" / f"{name}.wav"
     path.parent.mkdir(parents=True, exist_ok=True)
     sf.write(path, audio, SR, subtype="FLOAT")
-    return {"path": str(path.relative_to(ROOT)), "sha256": sha(path),
+    return {"path": os.path.relpath(path, ROOT), "sha256": sha(path),
             "samples": len(audio), "seconds": len(audio) / SR}
 
 
@@ -57,9 +57,10 @@ def infer(detector, asr, audio, name, save=True):
         path = CACHE / "probabilities" / f"{name}.npy"
         path.parent.mkdir(parents=True, exist_ok=True)
         np.save(path, p)
-        info = {"probabilities_path": str(path.relative_to(ROOT)), "probabilities_sha256": sha(path)}
+        info = {"probabilities_path": os.path.relpath(path, ROOT), "probabilities_sha256": sha(path)}
     return {
         "words": words, "word_span_scores": scores, "word_messages": messages, "bits": bits,
+        "audio_samples": len(audio),
         "exact_message": bits == MESSAGE, "clip_score": float(np.mean(p > 0.5)),
         "max_word_score": max((s for s in scores if s is not None), default=0.0),
         "detection_seconds": detection_seconds, "asr_seconds": asr_seconds,

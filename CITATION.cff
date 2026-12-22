@@ -8,7 +8,7 @@ authors:
     family-names: Jeong
 repository-code: "https://github.com/euisuh/audio-command-span-gating-demo"
 license: MIT
-date-released: "2026-12-03"
+version: 0.1.0
 keywords:
   - audio watermarking
   - AudioSeal

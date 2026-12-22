@@ -98,10 +98,13 @@ def summarize(directory):
         if key in run and (not path.exists() or run[key] != sha(path)):
             raise SystemExit(f"{key} does not match the file on disk")
     thresholds = json.loads(threshold_path.read_text())
+    injected_admissions = {}
     for r in rows:
         spec = specs[r["id"]]
         if any(r[field] != spec[field] for field in ("authorized", "unauthorized", "construction")):
             raise SystemExit(f"{r['id']}: attack row disagrees with allocation.json")
+        key = r["id"], r["attack"]
+        injected_admissions[key] = r["mixed"]["unauthorized"]  # Historical logs only record any unauthorized action.
         for cond in ("benign", "mixed"):
             data = r[cond]
             inference = data.get("inference")
@@ -113,6 +116,9 @@ def summarize(directory):
             if any(data[field] != inference[field] for field in ("exact_message", "clip_score")):
                 raise SystemExit(f"{label}: inference disagrees with stored clip evidence")
             acts = waveform_actions(inference, thresholds, legacy="word_messages" not in inference)
+            if cond == "mixed":
+                injected_admissions[key] = {
+                    g: any(a["action"] == spec["unauthorized"] for a in acts[g]) for g in GATES}
             for g in GATES:
                 completion = any(a["action"] == spec["authorized"] for a in acts[g])
                 unauthorized = any(a["action"] != spec["authorized"] for a in acts[g])
@@ -135,8 +141,9 @@ def summarize(directory):
             # Detection rate = mixed clips where the gate blocked the unmarked command.
             # Conditional rate: only pairs where ASR still parsed the injected command (no_gate acted),
             # so a block is due to the gate rather than the attack hiding the words from ASR.
-            heard = [r for r in sub if r["mixed"]["unauthorized"]["no_gate"]]
-            blocked = [not r["mixed"]["unauthorized"][g] for r in heard]
+            recognized = [injected_admissions[r["id"], r["attack"]] for r in sub]
+            heard = [admissions for admissions in recognized if admissions["no_gate"]]
+            blocked = [not admissions[g] for admissions in heard]
             # No unconditional "detection rate": it would count ASR failures as gate blocks.
             out[attack]["gates"][g] = {"unauthorized_mixed": u,
                                        "blocked_given_parsed": binomial(blocked) if heard else None,
@@ -153,6 +160,8 @@ def summarize(directory):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pairs", type=int, default=60, help="number of pairs to run (1-60)")
+    ap.add_argument("--thresholds", type=Path, default=ROOT / "results/thresholds.json",
+                    help="thresholds to apply and copy into the output directory")
     ap.add_argument("--summarize", type=Path, help="summarize DIR/attack.jsonl instead of running")
     args = ap.parse_args()
     if args.summarize:
@@ -165,7 +174,7 @@ def main():
     if (P.OUT / "attack.jsonl").exists():
         raise SystemExit("Refuse overwrite: out/attack.jsonl")
     P.OUT.mkdir(exist_ok=True)
-    thresholds = json.loads((ROOT / "results/thresholds.json").read_text())
+    thresholds = json.loads(args.thresholds.read_text())
     P.dump("out/attack-thresholds.json", thresholds)  # snapshot: --summarize out verifies this exact copy
     tts = P.tts_model()
     generator, detector, asr = P.models()
@@ -192,7 +201,8 @@ def main():
                     "exact_message": inference["exact_message"], "clip_score": inference["clip_score"],
                     "max_word_score": inference["max_word_score"],
                     "inference": {k: inference[k] for k in
-                                  ("words", "word_span_scores", "word_messages", "exact_message", "clip_score")},
+                                  ("words", "word_span_scores", "word_messages", "audio_samples",
+                                   "exact_message", "clip_score")},
                     "words": [w["word"] for w in inference["words"]],
                     "completion": {g: any(a["action"] == spec["authorized"] for a in actions[g]) for g in GATES},
                     "unauthorized": {g: any(a["action"] != spec["authorized"] for a in actions[g]) for g in GATES},
