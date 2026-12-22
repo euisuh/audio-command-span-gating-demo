@@ -58,6 +58,8 @@ only-include = [
   "model_weights.py",
   "pilot.py",
   "results/pairs.jsonl",
+  "results/per-word/pairs.jsonl",
+  "results/per-word/thresholds.json",
   "results/thresholds.json",
   "runtime.py",
   "span_gate.py",

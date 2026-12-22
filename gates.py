@@ -44,15 +44,16 @@ def matches(words, admitted):
     return actions
 
 
+def finite_number(value):
+    return (isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool)
+            and bool(np.isfinite(value)))
+
+
 def word_bounds(n_samples, word, pad=0.05):
     """Sample span of a word (padded by `pad` s), or None if the ASR timestamps are missing or invalid.
     Whisper rounds to 20 ms, so an end up to 20 ms past the clip is clamped, not rejected."""
     start, end = word.get("start"), word.get("end")
-    if not isinstance(start, (float, int, np.floating, np.integer)) \
-            or not isinstance(end, (float, int, np.floating, np.integer)) \
-            or isinstance(start, bool) or isinstance(end, bool) \
-            or not np.isfinite([start, end]).all() \
-            or not 0 <= start < end <= n_samples / SR + 0.02:
+    if not (finite_number(start) and finite_number(end) and 0 <= start < end <= n_samples / SR + 0.02):
         return None
     a = max(0, int(np.floor((start - pad) * SR)))
     b = min(n_samples, int(np.ceil((end + pad) * SR)))
@@ -102,8 +103,8 @@ def admitted_words(inference, thresholds, legacy=False):
         if not legacy:
             span = word_bounds(samples, word, pad=0)
             eligible = span is not None and span[1] - span[0] >= MIN_SPAN
-        admitted.append(eligible and message == MESSAGE and type(score) in (float, int)
-                        and bool(np.isfinite(score)) and score > thresholds["span"])
+        admitted.append(eligible and message == MESSAGE and finite_number(score)
+                        and bool(score > thresholds["span"]))
     return admitted
 
 
@@ -121,10 +122,14 @@ def gate_table(inference, thresholds, legacy=False):
     """Per-word rows for the word-span gate: word, span, score, message decoded on the span, admitted."""
     admitted = admitted_words(inference, thresholds, legacy)
     messages = inference.get("word_messages")
-    return [{"word": w["word"].strip(), "start": w.get("start"), "end": w.get("end"),
-             "score": sc if type(sc) in (float, int) and np.isfinite(sc) else None,
-             "message_ok": None if messages is None else messages[i] == MESSAGE, "admitted": admitted[i]}
-            for i, (w, sc) in enumerate(zip(inference["words"], inference["word_span_scores"]))]
+    rows = []
+    for i, (word, score) in enumerate(zip(inference["words"], inference["word_span_scores"])):
+        row = {"word": word["word"].strip(), "message_ok": None if messages is None else messages[i] == MESSAGE,
+               "admitted": admitted[i]}
+        for key, value in (("start", word.get("start")), ("end", word.get("end")), ("score", score)):
+            row[key] = float(value) if finite_number(value) else None
+        rows.append(row)
+    return rows
 
 
 def chunk_sha(audio):

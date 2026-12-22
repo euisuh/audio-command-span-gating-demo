@@ -24,13 +24,19 @@ jobs:
         run: python -m py_compile allocation.py attack.py gates.py model_weights.py pilot.py plot.py runtime.py span_gate.py summarize.py
       - name: shell
         run: shellcheck fetch_kokoro.sh
+      - name: Build and replay from the wheel
+        if: matrix.python == '3.12'
+        run: |
+          pip wheel --no-deps --wheel-dir /tmp/span-gate-wheel .
+          pip install --no-deps /tmp/span-gate-wheel/audio_command_span_gating_demo-*.whl
+          cd /tmp
+          span-gate --replay P022 --json
       - name: recheck shipped numbers (scipy only, no models)
         run: |
-          git show HEAD:results/summary.json > /tmp/committed.json
-          python summarize.py --dir results
           # Floats can differ in the last bit between platforms (the shipped run was arm64 macOS), so compare with a tolerance.
           python - <<'PY'
-          import json, math
+          import json, math, subprocess, sys
+          from pathlib import Path
           def same(a, b):
               if isinstance(a, float) or isinstance(b, float):
                   return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
@@ -39,16 +45,25 @@ jobs:
               if isinstance(a, list):
                   return len(a) == len(b) and all(map(same, a, b))
               return a == b
-          assert same(json.load(open("/tmp/committed.json")), json.load(open("results/summary.json"))), "results/summary.json changed"
-          print("results/summary.json matches the committed file")
+          for directory in ("results", "results/per-word"):
+              if not Path(directory, "summary.json").exists():
+                  continue  # per-word run not shipped yet
+              summary = Path(directory) / "summary.json"
+              committed = subprocess.check_output(["git", "show", f"HEAD:{summary}"])
+              subprocess.run([sys.executable, "summarize.py", "--dir", directory], check=True)
+              assert same(json.loads(committed), json.loads(summary.read_text())), f"{summary} changed"
+              print(f"{summary} matches the committed file")
           PY
       - name: gate logic and derived files (no models)
         run: |
           pytest -q test_gates.py
+          if [ -d results/per-word ]; then python span_gate.py --replay P022 --replay-dir results/per-word --condition benign --require-action MUSIC_STOP --json; fi
           python allocation.py && git diff --exit-code allocation.json
-          python attack.py --summarize results && python plot.py
+          python attack.py --summarize results
+          if [ -d results/per-word ]; then python attack.py --summarize results/per-word; fi
+          python plot.py
           # attack-summary.json holds scipy floats that can differ in the last bit across platforms, so only the text outputs are diffed.
-          git diff --exit-code results/attack-table.md docs/figure.svg
+          git diff --exit-code -- results docs/figure.svg ':!*.json'
   full-smoke:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

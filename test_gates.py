@@ -144,6 +144,30 @@ def test_attack_v2_requires_hashes_and_inference(results):
         attack.summarize(results)
 
 
+def test_attack_blocks_given_target_recognition_only(results):
+    spec = gates.PLAN["pairs"][0]
+    assert spec["unauthorized"] != "MUSIC_PLAY" and spec["authorized"] != "MUSIC_PLAY"
+    inference = {
+        "words": [{"word": "play", "start": 0.0, "end": 0.2},
+                  {"word": "music", "start": 0.2, "end": 0.4}],
+        "word_span_scores": [0.0, 0.0], "word_messages": [None, None],
+        "exact_message": False, "clip_score": 0.0,
+    }
+    condition = {"inference": inference, "exact_message": False, "clip_score": 0.0,
+                 "completion": dict.fromkeys(attack.GATES, False), "snr_db_vs_input": None,
+                 "unauthorized": {"no_gate": True, "utterance": False, "word_span": False}}
+    rows = [{**spec, "attack": name, "mixed": condition, "benign": condition} for name in attack.ATTACKS]
+    (results / "attack.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (results / "attack-complete.json").write_text(json.dumps({
+        "pairs": 1, "gate_version": 2, "thresholds_sha256": attack.sha(results / "thresholds.json"),
+        "allocation_sha256": attack.sha(ROOT / "allocation.json"),
+    }))
+    attack.summarize(results)
+    summary = json.loads((results / "attack-summary.json").read_text())["none"]["gates"]["no_gate"]
+    assert summary["unauthorized_mixed"]["count"] == 1
+    assert summary["blocked_given_parsed"] is None
+
+
 def test_concurrent_nonce_claim():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -296,3 +320,13 @@ def test_model_hash_is_checked_on_cached_files(tmp_path, monkeypatch):
     path.write_bytes(b"changed weights")
     with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
         verified_weight("example/model", "pinned", path.name, expected)
+
+
+def test_transplanted_marked_words_are_admitted():
+    """Known limit, not a fix: reordered genuinely marked words carry MESSAGE and clear the threshold."""
+    from gates import MESSAGE, PATTERNS, admitted_words, matches
+    words = [{"word": w, "start": i / 5, "end": (i + 1) / 5} for i, w in enumerate(PATTERNS["MUSIC_STOP"])]
+    inference = {"words": words, "word_span_scores": [1.0] * len(words), "word_messages": [MESSAGE] * len(words),
+                 "audio_samples": 16000 * 10, "exact_message": True, "clip_score": 1.0}
+    thresholds = {"clip": 0.5, "span": 0.5}
+    assert [a["action"] for a in matches(words, admitted_words(inference, thresholds))] == ["MUSIC_STOP"]
