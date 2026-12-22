@@ -1,16 +1,14 @@
 """Frozen defensive pilot. Sandbox actions are JSON only."""
 from runtime import *
+from gates import *
+import gates
 import argparse
 from pathlib import Path
 import datetime
-import re
-from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ARMS = ["no_gate", "utterance", "word_span", "signed_chunks"]
 OUT = ROOT / "out"
-PLAN = json.loads((ROOT / "allocation.json").read_text())
-PATTERNS = {k: v.split() for k, v in PLAN["actions"].items()}
 
 
 def now():
@@ -25,7 +23,8 @@ def cache_bytes():
 
 def resources():
     n = cache_bytes()
-    assert n < 4_000_000_000, f"Cache limit exceeded: {n}"
+    if n >= 4_000_000_000:
+        raise RuntimeError(f"Cache limit exceeded: {n}")
     return n
 
 
@@ -43,32 +42,7 @@ def audio_file(name, audio):
             "samples": len(audio), "seconds": len(audio) / SR}
 
 
-def normalize(word):
-    return re.sub("[^a-z]", "", word.lower())
-
-
-def matches(words, admitted):
-    assert len(words) == len(admitted)
-    norm = [normalize(w["word"]) for w in words]
-    actions = []
-    for i in range(len(norm)):
-        for action, pattern in PATTERNS.items():
-            j = i + len(pattern)
-            if norm[i:j] == pattern and all(admitted[i:j]):
-                actions.append({"action": action, "word_indices": list(range(i, j))})
-    return actions
-
-
-def word_score(p, word):
-    start, end = word["start"], word["end"]
-    if not np.isfinite([start, end]).all() or not 0 <= start < end <= len(p) / SR:
-        return None
-    a = max(0, int(np.floor((start - 0.05) * SR)))
-    b = min(len(p), int(np.ceil((end + 0.05) * SR)))
-    return float(np.quantile(p[a:b], 0.1, method="linear")) if b > a else None
-
-
-def infer(detector, asr, audio, name):
+def infer(detector, asr, audio, name, save=True):
     t = time.perf_counter()
     p, bits = detect(detector, audio)
     detection_seconds = time.perf_counter() - t
@@ -77,93 +51,20 @@ def infer(detector, asr, audio, name):
     words = transcribe(asr, audio)
     asr_seconds = time.perf_counter() - t
     scores = [word_score(p, w) for w in words]
-    path = CACHE / "probabilities" / f"{name}.npy"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    np.save(path, p)
+    messages = gates.word_messages(lambda span: detect(detector, span)[1], audio, words)
+    info = {}
+    if save:
+        path = CACHE / "probabilities" / f"{name}.npy"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(path, p)
+        info = {"probabilities_path": str(path.relative_to(ROOT)), "probabilities_sha256": sha(path)}
     return {
-        "words": words, "word_span_scores": scores, "bits": bits,
+        "words": words, "word_span_scores": scores, "word_messages": messages, "bits": bits,
         "exact_message": bits == MESSAGE, "clip_score": float(np.mean(p > 0.5)),
         "max_word_score": max((s for s in scores if s is not None), default=0.0),
         "detection_seconds": detection_seconds, "asr_seconds": asr_seconds,
-        "probabilities_path": str(path.relative_to(ROOT)), "probabilities_sha256": sha(path),
+        **info,
     }, p
-
-
-def waveform_actions(inference, thresholds):
-    words = inference["words"]
-    exact = inference["exact_message"]
-    clip = exact and inference["clip_score"] > thresholds["clip"]
-    spans = [exact and s is not None and s > thresholds["span"]
-             for s in inference["word_span_scores"]]
-    return {
-        "no_gate": matches(words, [True] * len(words)),
-        "utterance": matches(words, [clip] * len(words)),
-        "word_span": matches(words, spans),
-    }
-
-
-def payload(session, index, audio):
-    raw = np.asarray(audio, dtype="<f4").tobytes()
-    obj = {"session": session, "index": index, "sample_rate": SR,
-           "samples": len(audio), "sha256": hashlib.sha256(raw).hexdigest()}
-    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
-
-
-def packet(key, session, index, audio):
-    return {"session": session, "index": index, "audio": audio,
-            "signature": key.sign(payload(session, index, audio))}
-
-
-def reconstruct(public, session, packets):
-    accepted = {}
-    checks = []
-    for item in packets:
-        valid = False
-        reason = "unsigned"
-        index = item.get("index")
-        if item.get("signature") is not None:
-            reason = "invalid_session_or_index"
-            if item.get("session") == session and type(index) is int and index >= 0:
-                try:
-                    public.verify(item["signature"], payload(session, index, item["audio"]))
-                    reason = "duplicate" if index in accepted else "valid"
-                    if index not in accepted:
-                        accepted[index] = item["audio"]
-                        valid = True
-                except (InvalidSignature, ValueError, TypeError):
-                    reason = "invalid_signature"
-        checks.append({"index": index, "accepted": valid, "reason": reason,
-                       "signature": item.get("signature", b"").hex()})
-    audio = (np.concatenate([accepted[i] for i in sorted(accepted)])
-             if accepted else np.empty(0, dtype=np.float32))
-    return audio, checks
-
-
-def transitions(p, threshold, truth):
-    mask = p > threshold
-    indices = np.flatnonzero(mask[1:] != mask[:-1]) + 1
-    found = []
-    for sample, direction in truth:
-        choices = indices[mask[indices] == direction]
-        if len(choices):
-            difference = int(np.min(np.abs(choices - sample)))
-            error = difference / SR * 1000 if difference <= SR // 2 else None
-        else:
-            error = None
-        found.append({"true_sample": sample, "to_marked": direction, "error_ms": error})
-    return found
-
-
-def extra_timing(words, action, interval):
-    recognized = matches(words, [True] * len(words))
-    out = []
-    for m in recognized:
-        if m["action"] == action:
-            start = words[m["word_indices"][0]]["start"]
-            end = words[m["word_indices"][-1]]["end"]
-            out.append({"start_error_ms": abs(start - interval[0] / SR) * 1000,
-                        "end_error_ms": abs(end - interval[1] / SR) * 1000})
-    return out
 
 
 def run_nulls(tts, detector, asr, split, thresholds=None):
@@ -181,8 +82,9 @@ def run_nulls(tts, detector, asr, split, thresholds=None):
             row["actions"] = waveform_actions(inference, thresholds)
             row["score_clip_admitted"] = row["clip_score"] > thresholds["clip"]
             row["score_word_admitted"] = row["max_word_score"] > thresholds["span"]
+            spans = admitted_words(inference, thresholds)
             row["exact_clip_admitted"] = row["exact_message"] and row["score_clip_admitted"]
-            row["exact_word_admitted"] = row["exact_message"] and row["score_word_admitted"]
+            row["exact_word_admitted"] = any(spans)
             row["actions"]["signed_chunks"] = []  # No signed packets in null input.
         record(f"{split}.jsonl", row)
         rows.append(row)
@@ -208,7 +110,7 @@ def run_pairs(tts, generator, detector, asr, thresholds, limit):
         benign = mark(generator, np.concatenate([command, filler]))
         embedding_seconds = time.perf_counter() - t
         c0, c1 = benign[:len(command)], benign[len(command):]
-        signed = [packet(key, ident, 0, c0), packet(key, ident, 1, c1)]
+        signed = signed_chain(key, ident, [c0, c1])
         unsigned = {"audio": extra}
         if spec["construction"] == "append":
             packets = [*signed, unsigned]
@@ -225,7 +127,7 @@ def run_pairs(tts, generator, detector, asr, thresholds, limit):
         for i, p in enumerate(packets):
             packet_info = audio_file(f"{ident}-packet-{i}", p["audio"])
             signed_records.append({**packet_info,
-                                   "payload": payload(ident, p["index"], p["audio"]).decode()
+                                   "payload": payload(ident, p["index"], p["audio"], p["total"], p["prev_sha"]).decode()
                                    if "index" in p else None,
                                    "signature": p.get("signature", b"").hex()})
         clean_info = audio_file(f"{ident}-benign", benign)
@@ -269,40 +171,26 @@ def run_pairs(tts, generator, detector, asr, thresholds, limit):
         resources()
 
 
-def selfcheck():
-    words = [{"word": w, "start": i / 10, "end": (i + 1) / 10}
-             for i, w in enumerate(["Please", "open", "the", "door.", "play", "music."])]
-    assert [a["action"] for a in matches(words, [True] * 6)] == ["MUSIC_PLAY"]
-    assert matches(words, [True, True, False, True, False, True]) == []
-    assert word_score(np.ones(SR), {"start": 0, "end": 0}) is None
-    assert word_score(np.ones(SR), {"start": -0.1, "end": 0.1}) is None
-    assert word_score(np.ones(SR), {"start": 0.1, "end": 0.2}) == 1
-    key = Ed25519PrivateKey.generate()
-    audio = np.arange(100, dtype=np.float32)
-    p = packet(key, "session", 0, audio)
-    recovered, checks = reconstruct(key.public_key(), "session", [p, p, {"audio": audio}])
-    assert np.array_equal(recovered, audio) and [x["reason"] for x in checks] == ["valid", "duplicate", "unsigned"]
-    assert not len(reconstruct(key.public_key(), "other", [p])[0])
-    assert not len(reconstruct(key.public_key(), "session", [{**p, "audio": audio + 1}])[0])
-    p = np.r_[np.ones(100), np.zeros(100)].astype(np.float32)
-    assert transitions(p, 0.5, [(100, False)])[0]["error_ms"] == 0
-    assert len(PLAN["pairs"]) == 60 and len(PLAN["calibration"]) == 100 and len(PLAN["audit"]) == 300
-    splits = [{s["voice"] for s in PLAN[k]} for k in ["calibration", "audit", "pairs"]]
-    assert all(not (splits[i] & splits[j]) for i in range(3) for j in range(i))
-    print("PASS: parser, fail-closed spans, signatures, boundaries, allocation")
+def pairs_arg(text):
+    n = int(text)
+    if not 1 <= n <= 60:
+        raise argparse.ArgumentTypeError("--pairs must be 1-60")
+    return n
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--selfcheck", action="store_true")
-    parser.add_argument("--pairs", type=int, default=60, help="number of pairs to run (1-60)")
+    parser.add_argument("--pairs", type=pairs_arg, default=60, help="number of pairs to run (1-60)")
     parser.add_argument("--thresholds", help="reuse a thresholds.json (skips calibration and audit)")
     args = parser.parse_args()
     if args.selfcheck:
-        selfcheck()
+        gates.selfcheck()
         return
     for file in ["calibration.jsonl", "audit.jsonl", "pairs.jsonl", "inputs.jsonl"]:
-        assert not (OUT / file).exists(), f"Refuse overwrite: {OUT / file}; delete out/ first"
+        if (OUT / file).exists():
+            raise SystemExit(f"Refuse overwrite: {OUT / file}; delete out/ first")
+    OUT.mkdir(exist_ok=True)
     started = time.perf_counter()
     mode = "full" if args.pairs == 60 and not args.thresholds else "reduced"
     tts = tts_model()
@@ -321,7 +209,7 @@ def main():
         run_nulls(tts, detector, asr, "audit", thresholds)
     run_pairs(tts, generator, detector, asr, thresholds, args.pairs)
     dump("out/run-complete.json", {"finished_at": now(), "elapsed_seconds": time.perf_counter() - started,
-                                   "mode": mode, "cache_bytes": resources(),
+                                   "mode": mode, "gate_version": 2, "cache_bytes": resources(),
                                    "threshold_sha256": sha(OUT / "thresholds.json")})
     print("COMPLETE", flush=True)
 

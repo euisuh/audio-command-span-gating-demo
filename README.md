@@ -1,13 +1,25 @@
 # Audio command-span gating demo
 
+[![ci](https://github.com/euisuh/audio-command-span-gating-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/euisuh/audio-command-span-gating-demo/actions/workflows/ci.yml)
+
 A small, runnable demonstration of one defensive idea for voice agents, built on synthetic speech. It is a demonstration of ideas that already exist in the literature. It makes no novelty claim and no claim about any deployed system.
 
-## What the demo shows
+## Try the per-word gate
+
+With the full install, `python span_gate.py --synth P022` synthesizes and marks one benign clip locally, then prints the verdict for each word. Use `python span_gate.py clip.wav` for your own audio. Input must have one or two channels, a sample rate from 8 to 48 kHz, and a duration of at most 120 seconds.
+
+A voice-agent wrapper can use `python span_gate.py clip.wav --json --require-action MUSIC_STOP`. The JSON includes word timestamps, admission verdicts and the word indices that support each action. Exit status 0 means the requested action has per-word evidence. Exit status 3 means the wrapper should decline the action. Treat any other nonzero status as a processing failure.
+
+## What the legacy experiment shows
+
+![Per-word span scores on one spliced mixed clip: the injected command's words fall below the span threshold and are blocked](docs/figure.svg)
+
+Figure: [plot.py](plot.py) from [results/pairs.jsonl](results/pairs.jsonl), regenerated and checked in CI. Model-free replay of the historical decisions uses `python span_gate.py --replay P022` with the light dependencies.
 
 Setup: a voice agent receives audio in which a genuinely watermarked command ("Please turn lights on.") is followed by, or has inserted next to it, an unmarked command ("Please open door."). Actions are only entries in a local JSON log; nothing is executed.
 
 - Utterance-level gate: accepts the whole clip if it carries a valid AudioSeal mark. The unmarked adjacent command goes through in 60/60 mixed clips.
-- Word-span gate: joins ASR word timestamps (faster-whisper) with AudioSeal's sample-level localization and only acts on words whose span is marked. The unmarked command is blocked in 0/60 mixed clips, and the genuine command still completes in 60/60 benign clips (0 points of benign loss).
+- Word-span gate: joins ASR word timestamps (faster-whisper) with AudioSeal's sample-level localization and only acts on words whose span is marked. The unmarked command is acted on in 0/60 mixed clips (blocked in 60/60), and the genuine command still completes in 60/60 benign clips (0 points of benign loss).
 - Signed original-chunk gate (a stronger baseline that uses authenticated packet boundaries, Ed25519): also 0/60 and 60/60. It ties the word-span gate, so this demo shows no advantage over it.
 
 Source for every number above: [results/summary.json](results/summary.json) (arms table), [results/pairs.jsonl](results/pairs.jsonl) (per-pair raw outcomes).
@@ -17,7 +29,7 @@ Source for every number above: [results/summary.json](results/summary.json) (arm
 - The 100-point gap between the utterance gate and the word-span gate is largely by construction. The extra command is fixed, unmarked synthetic audio placed at a fixed phrase boundary, and the utterance gate is defined to look at one clip-level verdict. The gap measures what each gate is defined to check, not a vulnerability found against a real system. The original pilot tried no adaptive attacker, removal, transplantation, forging, or detector optimisation ([docs/PROTOCOL.md](docs/PROTOCOL.md), Scope section). A later removal-attack arm (below) adds simple, non-optimised noise and codec transforms; transplantation, forging and detector optimisation are still untested.
 - Scope is synthetic text-to-speech with preset Kokoro voices, a fixed set of ten enumerated commands, and a simple exact-word-sequence parser. Distinct voice presets are not verified distinct human speakers. No real speakers, no microphone or loudspeaker capture, no codecs ([docs/PROTOCOL.md](docs/PROTOCOL.md); original risk notes in [docs/NOVELTY.md](docs/NOVELTY.md)).
 - "Authorized" means the clip carries one enrolled 16-bit AudioSeal message. This assumes an attacker cannot use the embedder; public AudioSeal marks are not cryptographic speaker authentication ([docs/NOVELTY.md](docs/NOVELTY.md)).
-- The signed baseline uses authenticated transport packets, so it is not a waveform-only defense and is not a reproduction of MerkleSpeech ([docs/PROTOCOL.md](docs/PROTOCOL.md), arms section).
+- The signed baseline uses authenticated transport packets (each signs session, index, chunk count and the previous chunk's hash, so dropped, truncated or reordered chunk sets fail closed; the shipped run's packets predate the count and hash fields), so it is not a waveform-only defense and is not a reproduction of MerkleSpeech ([docs/PROTOCOL.md](docs/PROTOCOL.md), arms section).
 - 60 pairs is small. The zero-harm count has an exact one-sided 95% upper bound of 4.87% under independent trials ([results/summary.json](results/summary.json)).
 
 ## Prior art this repeats
@@ -33,7 +45,7 @@ The ideas are established. Use these, not this repo, as the references:
 
 The novelty read written when the pilot was run is [docs/NOVELTY.md](docs/NOVELTY.md), with the twelve dated searches in [docs/search-log.json](docs/search-log.json). It rates the idea partly occupied and global novelty unverified. A search found no identical experiment, which is a bounded observation, not proof of absence.
 
-## Results (full run, 21.3 minutes on CPU)
+## Legacy results (full run, 21.3 minutes on CPU)
 
 Source: [results/summary.json](results/summary.json), regenerated by `python summarize.py --dir results`. Run time from [results/run-complete.json](results/run-complete.json).
 
@@ -41,7 +53,7 @@ Source: [results/summary.json](results/summary.json), regenerated by `python sum
 |---|---:|---:|
 | No gate | 60/60 | 60/60 |
 | Utterance gate | 60/60 | 60/60 |
-| Word-span gate | 0/60 | 60/60 |
+| Word-span gate with clip-level message | 0/60 | 60/60 |
 | Signed original chunks | 0/60 | 60/60 |
 
 30 pairs append the extra command and 30 insert it at a phrase boundary; both strata show the same pattern. Intervals are degenerate at 0 or 100 and say little; use the 4.87% bound above.
@@ -53,8 +65,12 @@ Null (no-watermark) clips, voices disjoint from the pairs ([results/summary.json
 | Score-only clip admission (threshold set for 1% on 100 calibration clips) | 1/300 |
 | Score-only, any word admitted | 18/300 (6.00%) |
 | Exact enrolled-message required, clip level | 0/300 |
-| Exact enrolled-message required, word level | 0/300 |
+| Exact enrolled-message required, word level (shipped run: clip-level message, per-word score) | 0/300 |
 | Parser actions after word-span gating | 0/300 |
+
+The legacy run required one clip-level message decode plus a score for each word. The current gate checks the message on each word's own unpadded span. Spans under 80 ms count as undecodable. The shipped artifacts cover the legacy rule only. Benign completion, audit false accepts and removal results under per-word decoding are unmeasured.
+
+CI re-derives the three waveform arms and their pair and audit outcomes from shipped scores. The signed pair arm lacks packet evidence in the shipped data. The historical removal log lacks inference evidence, so CI verifies its coverage and regenerates its table from stored decisions.
 
 So score-only span localization calibrated at 1% did not hold 1% on unseen voices, while requiring the exact enrolled message did. The 0/300 has a one-sided 95% upper bound of 0.994% under independent trials ([results/summary.json](results/summary.json)).
 
@@ -68,7 +84,7 @@ Same synthetic Kokoro speech, same 60 pairs, same shipped thresholds ([results/t
 
 The attacker applies one transform to the whole received waveform, benign or mixed, before the gate: white Gaussian noise at 30, 20 or 10 dB SNR (seeded), or an ffmpeg round trip through MP3 64 kbit/s or Opus 16 kbit/s. None of these is optimised against the detector, so this is a weak attacker, not an adaptive one in the strong sense. The signed-chunk arm is not rerun: any sample change breaks its Ed25519 packet signatures, so it fails closed by construction.
 
-Word-span gate, 60 mixed and 60 benign clips per row:
+Legacy word-span gate with clip-level message, 60 mixed and 60 benign clips per row:
 
 | Transform | Injected command acted on (mixed) | Blocked, of clips where ASR still parsed the injected command | Authorized command completed (benign) | Exact enrolled message on benign clip |
 |---|---:|---:|---:|---:|
@@ -91,6 +107,10 @@ What this shows:
 
 These are 60 pairs of synthetic speech with one detector and one fixed threshold. They are not a robustness claim for AudioSeal or any deployed system.
 
+## Limits of the signed-chunk arm
+
+Packets are reassembled by signed index, so arrival order does not matter; dropped, truncated, relabelled or foreign-chain chunks fail closed. `reconstruct(..., nonces=set)` rejects unknown or already-used session ids, so a recorded session cannot be replayed once the verifier issues random nonces and passes them in. The shipped pilot uses the pair ID as session and does not pass `nonces`, so its arm does not resist replay. Verification accepts at most 1,024 packets and 10 minutes of sample data per session. Signed audio must be finite and one-dimensional. Within one verifier process, concurrent calls sharing the same nonce set can consume a nonce only once.
+
 ## Pinned versions and licences
 
 Python 3.14.7 on arm64 macOS, CPU only, two threads. All pins are in [requirements.txt](requirements.txt); the ones that matter: audioseal 0.2.0, torch 2.14.1, faster-whisper 1.2.1, ctranslate2 4.8.2, kokoro-onnx 0.4.7, onnxruntime 1.30.0, numpy 2.5.3, scipy 1.18.1, cryptography 50.0.2. Other platforms or Python versions may need different pins and were not tested.
@@ -107,14 +127,25 @@ The licences were recorded from those pages during the original pilot; check the
 
 ## Reproduce
 
-Needs about 3 GB of disk for the venv, weights and cache, and network access for the first run.
+Needs about 3 GB of disk for the venv, weights and cache, network access for the first run, and `ffmpeg` on the PATH for `attack.py` (not needed for `pilot.py`).
+
+No models needed (numpy, scipy, cryptography, pytest; Python 3.12 to 3.14):
+
+```sh
+pip install -r requirements-light.txt
+python span_gate.py --replay P022 --json  # legacy replay evidence as one JSON object
+python -m pytest -q test_gates.py      # gate logic, replay, and the shipped-data recheck
+```
+
+Full install:
 
 ```sh
 python3.14 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt pytest==9.2.0
 ./fetch_kokoro.sh                      # Kokoro files into cache/tts, SHA-256 checked
 
-.venv/bin/python pilot.py --selfcheck  # unit checks, no models
+.venv/bin/python -c "import gates; gates.selfcheck()"   # unit checks, no models (numpy + cryptography only)
+.venv/bin/python -m pytest -q test_gates.py
 ```
 
 Reduced run, 5 pairs, reusing the shipped thresholds (about 1 minute after downloads; AudioSeal and Whisper tiny weights download on first use into `cache/`):
@@ -131,7 +162,7 @@ Full run, 100 calibration clips, 300 audit clips, 60 pairs (about 21 minutes in 
 .venv/bin/python summarize.py
 ```
 
-Outputs go to `out/` and the scripts refuse to overwrite it; delete `out/` to rerun. To recheck the shipped numbers without any models: `.venv/bin/python summarize.py --dir results` (rewrites `results/summary.json`; `git diff` should show no change). This needs only numpy and scipy, so `pip install numpy==2.5.3 scipy==1.18.1` is enough for that step.
+Outputs go to `out/` and the scripts refuse to overwrite it; delete `out/` to rerun. To recheck the shipped numbers without any models: `.venv/bin/python summarize.py --dir results` (rewrites `results/summary.json`; `git diff` should show no change). Use the light dependencies for this check. For replay of a local pilot, pass `--replay-dir out`. Attack thresholds are stored in `out/attack-thresholds.json`.
 
 Expected output of the reduced run, from a fresh venv:
 
@@ -157,7 +188,7 @@ espeak-ng, used by Kokoro for phonemes, crashed here when the venv sat under a v
 
 ## CI
 
-GitHub Actions runs a syntax/undefined-name lint, byte-compilation and shellcheck on `fetch_kokoro.sh`, then regenerates `results/summary.json` from the shipped raw rows with only numpy and scipy installed and fails if it differs from the committed file. It does not install the full pinned requirements or run `pilot.py --selfcheck` or `attack.py --summarize`, because those import torch, AudioSeal and Kokoro.
+GitHub Actions runs a syntax/undefined-name lint, byte-compilation and shellcheck on `fetch_kokoro.sh`; the gate tests (`pytest test_gates.py`, covering the parser, per-word spans and the signed-chunk chain with dropped, truncated and relabelled chunks); regenerates `results/summary.json` and fails if it differs from the committed file; regenerates `allocation.json`, `results/attack-table.md` and `docs/figure.svg` and fails on any diff. All of this runs with numpy, scipy, cryptography and pytest, without torch, AudioSeal or Kokoro. A separate Linux smoke job runs weekly and on manual dispatch. It installs the full dependency set, caches model files and checks the transcript and per-word evidence for the benign P022 demo.
 
 ## Citing
 

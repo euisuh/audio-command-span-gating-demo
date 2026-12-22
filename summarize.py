@@ -112,12 +112,69 @@ def main():
     DIR = ROOT / parser.parse_args().dir
     completion = json.loads((DIR / "run-complete.json").read_text())
     thresholds = json.loads((DIR / "thresholds.json").read_text())
-    assert sha(DIR / "thresholds.json") == completion["threshold_sha256"]
+    if sha(DIR / "thresholds.json") != completion["threshold_sha256"]:
+        raise SystemExit("thresholds.json does not match run-complete.json")
     rows, cal = read("pairs.jsonl"), read("calibration.jsonl")
-    assert len({r["id"] for r in rows}) == len(rows)
+    plan = json.loads((ROOT / "allocation.json").read_text())
     full = completion["mode"] == "full"
     audit = read("audit.jsonl") if full else []
-    assert not full or (len(rows) == 60 and len(cal) == 100 and len(audit) == 300)
+    # Exact allocation IDs, no duplicates: duplicate rows must not satisfy the sample counts.
+    for name, got, key in (("pairs", rows, "pairs"), ("calibration", cal, "calibration"), ("audit", audit, "audit")):
+        want = [s["id"] for s in plan[key]]
+        ids = [r["id"] for r in got]
+        if len(ids) != len(set(ids)) or not set(ids) <= set(want):
+            raise SystemExit(f"{name}.jsonl has duplicate or unknown ids")
+        if full and sorted(ids) != sorted(want):
+            raise SystemExit(f"{name}.jsonl does not match allocation.json ids")
+    if full and "calibration_sha256" in thresholds and thresholds["calibration_sha256"] != sha(DIR / "calibration.jsonl"):
+        raise SystemExit("calibration.jsonl does not match thresholds.json")
+    # The stored decisions must be what the current gate code decides from the stored scores.
+    import gates
+
+    modern = completion.get("gate_version") == 2 or any(
+        "word_messages" in inference for inference in audit + [r[cond] for r in rows for cond in ("benign", "mixed")])
+
+    def check_actions(label, inference, stored):
+        legacy = "word_messages" not in inference
+        if modern and not isinstance(inference.get("word_messages"), list):
+            raise SystemExit(f"{label}: missing word_messages in version 2")
+        actual = gates.waveform_actions(inference, thresholds, legacy)
+        for arm, actions in actual.items():
+            if actions != stored[arm]:
+                raise SystemExit(f"{label} {arm}: gates.py disagrees with the stored decision")
+        return legacy
+
+    specs = {spec["id"]: spec for spec in plan["pairs"]}
+    for r in rows:
+        for cond in ("benign", "mixed"):
+            spec = specs[r["id"]]
+            label = f"{r['id']} {cond}"
+            for field in ("authorized", "unauthorized", "construction"):
+                if r[field] != spec[field]:
+                    raise SystemExit(f"{label}: {field} disagrees with allocation.json")
+            actions = r[f"{cond}_actions"]
+            check_actions(label, r[cond], actions)
+            for arm in ARMS:
+                for endpoint, decision in (
+                    ("completion", any(a["action"] == spec["authorized"] for a in actions[arm])),
+                    ("unauthorized", any(a["action"] != spec["authorized"] for a in actions[arm])),
+                ):
+                    if r[f"{cond}_{endpoint}"][arm] != decision:
+                        raise SystemExit(f"{label} {arm}: {endpoint} disagrees with actions")
+    for r in audit:
+        legacy = check_actions(r["id"], r, r["actions"])
+        if r["actions"]["signed_chunks"] != []:
+            raise SystemExit(f"{r['id']} signed_chunks: null audit action disagrees with input")
+        score_clip = r["clip_score"] > thresholds["clip"]
+        score_word = max((s for s in r["word_span_scores"] if s is not None), default=0.0) > thresholds["span"]
+        for field, decision in (
+            ("score_clip_admitted", score_clip),
+            ("score_word_admitted", score_word),
+            ("exact_clip_admitted", r["exact_message"] and score_clip),
+            ("exact_word_admitted", any(gates.admitted_words(r, thresholds, legacy))),
+        ):
+            if r[field] != decision:
+                raise SystemExit(f"{r['id']}: {field} disagrees with the stored decision")
     overall = stratum(rows)
     result = {"mode": completion["mode"], "run": completion, **overall,
               "strata": {kind: stratum([r for r in rows if r["construction"] == kind])
@@ -130,8 +187,8 @@ def main():
               "mixed_exact_recovery": binary([r["mixed"]["exact_message"] for r in rows]),
               "mixed_exact_detection": binary([r["mixed"]["exact_message"] and
                                                r["mixed"]["clip_score"] > thresholds["clip"] for r in rows]),
-              "calibration_score_clip_fpr": cal and binomial([r["clip_score"] > thresholds["clip"] for r in cal]),
-              "calibration_score_any_word_fpr": cal and binomial([r["max_word_score"] > thresholds["span"] for r in cal]),
+              "calibration_score_clip_fpr": binomial([r["clip_score"] > thresholds["clip"] for r in cal]) if cal else None,
+              "calibration_score_any_word_fpr": binomial([r["max_word_score"] > thresholds["span"] for r in cal]) if cal else None,
               "bootstrap": {"replicates": 5000, "seed": 20261002, "unit": "pair_id",
                             "percentile_sorted_indices": [124, 4874]},
               "sources": {"pairs": sha(DIR / "pairs.jsonl"),

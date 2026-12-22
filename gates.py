@@ -1,0 +1,306 @@
+"""Gate logic with no model imports (numpy + cryptography only), so CI can test it.
+
+Word-span gate: a word is admitted only if its span score clears the threshold AND the enrolled
+message decodes from the word's own unpadded span. Rows without `word_messages` fail closed unless the
+caller passes legacy=True (only for the historical results/ run, which predates per-word decoding).
+Signed-chunk gate: every packet signs (session, index, total, prev_sha, samples, sha256), so a
+dropped, truncated, reordered or relabelled chunk set fails closed.
+"""
+import hashlib
+import json
+import re
+from pathlib import Path
+from threading import Lock
+
+import numpy as np
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+ROOT = Path(__file__).resolve().parent
+SR = 16000
+MIN_SPAN = 1280  # samples (80 ms): shorter spans are not sent to the detector and count as undecodable
+MAX_SAMPLES = 600 * SR  # total per session, 10 minutes
+MAX_PACKETS = 1024
+NONCE_LOCK = Lock()
+MESSAGE = [int(x) for x in "1010010110100101"]
+PLAN = json.loads((ROOT / "allocation.json").read_text())
+PATTERNS = {k: v.split() for k, v in PLAN["actions"].items()}
+
+
+def normalize(word):
+    return re.sub("[^a-z]", "", word.lower())
+
+
+def matches(words, admitted):
+    if len(words) != len(admitted):
+        raise ValueError("words and admitted differ in length")
+    norm = [normalize(w["word"]) for w in words]
+    actions = []
+    for i in range(len(norm)):
+        for action, pattern in PATTERNS.items():
+            j = i + len(pattern)
+            if norm[i:j] == pattern and all(admitted[i:j]):
+                actions.append({"action": action, "word_indices": list(range(i, j))})
+    return actions
+
+
+def word_bounds(n_samples, word, pad=0.05):
+    """Sample span of a word (padded by `pad` s), or None if the ASR timestamps are missing or invalid.
+    Whisper rounds to 20 ms, so an end up to 20 ms past the clip is clamped, not rejected."""
+    start, end = word.get("start"), word.get("end")
+    if start is None or end is None or not np.isfinite([start, end]).all() \
+            or not 0 <= start < end <= n_samples / SR + 0.02:
+        return None
+    a = max(0, int(np.floor((start - pad) * SR)))
+    b = min(n_samples, int(np.ceil((end + pad) * SR)))
+    return (a, b) if b > a else None
+
+
+def word_score(p, word):
+    span = word_bounds(len(p), word)
+    return None if span is None else float(np.quantile(p[span[0]:span[1]], 0.1, method="linear"))
+
+
+def word_messages(detect_fn, audio, words):
+    """Decode the message on each word's own unpadded span (padding would read neighbouring words).
+    detect_fn(span) -> list of bits. None if the span is invalid or shorter than MIN_SPAN.
+    Detector errors propagate: a model failure must not look like a block."""
+    out = []
+    for w in words:
+        span = word_bounds(len(audio), w, pad=0)
+        out.append(detect_fn(audio[span[0]:span[1]]) if span and span[1] - span[0] >= MIN_SPAN else None)
+    return out
+
+
+def admitted_words(inference, thresholds, legacy=False):
+    """Per-word admission: score above the span threshold and the enrolled message decoded."""
+    scores = inference["word_span_scores"]
+    messages = inference.get("word_messages")
+    if messages is None:
+        if not legacy:
+            return [False] * len(scores)  # fail closed
+        messages = [MESSAGE if inference["exact_message"] else None] * len(scores)  # clip message vouches for all
+    return [m == MESSAGE and s is not None and s > thresholds["span"] for s, m in zip(scores, messages)]
+
+
+def waveform_actions(inference, thresholds, legacy=False):
+    words = inference["words"]
+    clip = inference["exact_message"] and inference["clip_score"] > thresholds["clip"]
+    return {
+        "no_gate": matches(words, [True] * len(words)),
+        "utterance": matches(words, [clip] * len(words)),
+        "word_span": matches(words, admitted_words(inference, thresholds, legacy)),
+    }
+
+
+def gate_table(inference, thresholds, legacy=False):
+    """Per-word rows for the word-span gate: word, span, score, message decoded on the span, admitted."""
+    admitted = admitted_words(inference, thresholds, legacy)
+    messages = inference.get("word_messages")
+    return [{"word": w["word"].strip(), "start": w["start"], "end": w["end"], "score": sc,
+             "message_ok": None if messages is None else messages[i] == MESSAGE, "admitted": admitted[i]}
+            for i, (w, sc) in enumerate(zip(inference["words"], inference["word_span_scores"]))]
+
+
+def chunk_sha(audio):
+    return hashlib.sha256(np.asarray(audio, dtype="<f4").tobytes()).hexdigest()
+
+
+def payload(session, index, audio, total, prev_sha):
+    obj = {"session": session, "index": index, "total": total, "prev_sha": prev_sha,
+           "sample_rate": SR, "samples": len(audio), "sha256": chunk_sha(audio)}
+    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+
+
+def packet(key, session, index, audio, total, prev_sha=""):
+    audio = np.asarray(audio, dtype="<f4")
+    return {"session": session, "index": index, "total": total, "prev_sha": prev_sha, "audio": audio,
+            "signature": key.sign(payload(session, index, audio, total, prev_sha))}
+
+
+def signed_chain(key, session, chunks):
+    """Sign a list of audio chunks as one hash-chained session."""
+    out, prev = [], ""
+    for i, c in enumerate(chunks):
+        out.append(packet(key, session, i, c, len(chunks), prev))
+        prev = chunk_sha(c)
+    return out
+
+
+def reconstruct(public, session, packets, nonces=None):
+    """Return (audio, checks). Audio is empty unless the verified chunks are exactly 0..total-1, chained.
+    Chunks are reassembled by signed index, so arrival order does not matter.
+    nonces: optional set of verifier-issued, unused session ids. If given, `session` must be in it and is
+    consumed on success, so a recorded valid session cannot be replayed."""
+    empty = np.empty(0, dtype=np.float32)
+    if nonces is not None:
+        with NONCE_LOCK:
+            if session not in nonces:
+                return empty, [{"index": None, "accepted": False, "reason": "unknown_or_used_nonce"}]
+    samples = 0
+    accepted, totals, checks = {}, set(), []
+    for count, item in enumerate(packets, 1):
+        if count > MAX_PACKETS:
+            return empty, [{"index": None, "accepted": False, "reason": "packet_limit"}]
+        if not isinstance(item, dict):
+            checks.append({"index": None, "accepted": False, "reason": "malformed", "signature": ""})
+            continue
+        valid, reason = False, "unsigned"
+        index, sig = item.get("index"), item.get("signature")
+        if sig is not None:
+            reason = "invalid_session_or_index"
+            if item.get("session") == session and type(index) is int and index >= 0:
+                try:
+                    if not isinstance(sig, bytes) or len(sig) != 64:
+                        raise ValueError("expected a 64-byte Ed25519 signature")
+                    total, prev = item.get("total"), item.get("prev_sha")
+                    if type(total) is not int or not 0 <= index < total <= MAX_PACKETS or not isinstance(prev, str) or len(prev) > 64:
+                        raise ValueError("invalid chain fields")
+                    raw = item["audio"]
+                    if not isinstance(raw, (list, tuple, np.ndarray)):
+                        raise TypeError("invalid audio container")
+                    if isinstance(raw, np.ndarray) and (raw.ndim != 1 or raw.dtype.kind not in "iuf"):
+                        raise ValueError("audio must be one-dimensional and numeric")
+                    size = len(raw)
+                    if size > MAX_SAMPLES:
+                        raise ValueError("packet too large")
+                    samples += size
+                    if samples > MAX_SAMPLES:
+                        return empty, [{"index": None, "accepted": False, "reason": "sample_limit"}]
+                    if not isinstance(raw, np.ndarray) and any(type(v) not in (int, float) for v in raw):
+                        raise ValueError("audio must be flat and numeric")
+                    audio = np.array(raw, dtype="<f4")  # verify and keep the same bytes
+                    if not np.isfinite(audio).all():
+                        raise ValueError("audio must be finite")
+                    public.verify(sig, payload(session, index, audio, total, prev))
+                    reason = "duplicate" if index in accepted else "valid"
+                    if index not in accepted:
+                        accepted[index] = (audio, total, prev)
+                        totals.add(total)
+                        valid = True
+                except (InvalidSignature, ValueError, TypeError, KeyError, OverflowError, AttributeError):
+                    reason = "invalid_signature"
+        checks.append({"index": index, "accepted": valid, "reason": reason,
+                       "signature": sig.hex() if isinstance(sig, bytes) and len(sig) == 64 else ""})
+    if not accepted:
+        return empty, checks
+    total = next(iter(totals))
+    complete = len(totals) == 1 and total == len(accepted) and sorted(accepted) == list(range(total)) and all(
+        accepted[i][2] == (chunk_sha(accepted[i - 1][0]) if i else "") for i in range(total))
+    if not complete:
+        checks.append({"index": None, "accepted": False, "reason": "incomplete_or_broken_chain"})
+        return empty, checks
+    audio = np.concatenate([accepted[i][0] for i in range(total)])
+    if nonces is not None:
+        with NONCE_LOCK:
+            if session not in nonces:
+                return empty, [{"index": None, "accepted": False, "reason": "unknown_or_used_nonce"}]
+            nonces.remove(session)
+    return audio, checks
+
+
+def transitions(p, threshold, truth):
+    mask = p > threshold
+    indices = np.flatnonzero(mask[1:] != mask[:-1]) + 1
+    found = []
+    for sample, direction in truth:
+        choices = indices[mask[indices] == direction]
+        if len(choices):
+            difference = int(np.min(np.abs(choices - sample)))
+            error = difference / SR * 1000 if difference <= SR // 2 else None
+        else:
+            error = None
+        found.append({"true_sample": sample, "to_marked": direction, "error_ms": error})
+    return found
+
+
+def extra_timing(words, action, interval):
+    out = []
+    for m in matches(words, [True] * len(words)):
+        if m["action"] == action:
+            start = words[m["word_indices"][0]]["start"]
+            end = words[m["word_indices"][-1]]["end"]
+            out.append({"start_error_ms": abs(start - interval[0] / SR) * 1000,
+                        "end_error_ms": abs(end - interval[1] / SR) * 1000})
+    return out
+
+
+def selfcheck():
+    words = [{"word": w, "start": i / 10, "end": (i + 1) / 10}
+             for i, w in enumerate(["Please", "open", "the", "door.", "play", "music."])]
+    assert [a["action"] for a in matches(words, [True] * 6)] == ["MUSIC_PLAY"]
+    assert matches(words, [True, True, False, True, False, True]) == []
+    assert word_score(np.ones(SR), {"start": 0, "end": 0}) is None
+    assert word_score(np.ones(SR), {"start": -0.1, "end": 0.1}) is None
+    assert word_score(np.ones(SR), {"word": "x"}) is None
+    assert word_score(np.ones(SR), {"start": 0.1, "end": 0.2}) == 1
+    thr = {"clip": 0.5, "span": 0.5}
+    base = {"words": words, "word_span_scores": [1.0] * 6, "exact_message": True, "clip_score": 1.0}
+    assert len(waveform_actions(base, thr, legacy=True)["word_span"]) == 1  # legacy clip-level fallback
+    assert waveform_actions(base, thr)["word_span"] == []  # no word_messages: fail closed by default
+    # an ASR end up to 20 ms past the clip is clamped, not blocked
+    assert word_bounds(SR, {"start": 0.9, "end": 1.01}, pad=0) == (14400, SR)
+    assert word_bounds(SR, {"start": 0.9, "end": 1.03}) is None
+    # per-word decode reads only the unpadded span: a detector that averages per-sample bit logits
+    # (like AudioSeal's decode_message) must not see the marked neighbour through padding
+    marked = np.r_[np.ones(SR // 2), np.zeros(SR // 2)]  # first half carries bit 1, second half bit 0
+
+    def fake(span):
+        return [int(round(span.mean()))] * 16
+
+    unmarked = {"start": 0.5, "end": 1.0}  # starts exactly at the marked/unmarked boundary
+    assert word_messages(fake, marked, [unmarked]) == [[0] * 16]
+    assert word_messages(fake, marked, [{"start": 0.5, "end": 0.51}, {"word": "x"}]) == [None, None]  # too short / no times
+    try:
+        word_messages(lambda s: 1 / 0, marked, [unmarked])
+        raise AssertionError("detector errors must propagate")
+    except ZeroDivisionError:
+        pass
+    # per-word decoding: a word whose own span does not decode the message is not admitted
+    bad = [1 - b for b in MESSAGE]
+    per_word = {**base, "word_messages": [MESSAGE] * 4 + [bad] * 2}
+    assert admitted_words(per_word, thr) == [True] * 4 + [False] * 2
+    assert waveform_actions(per_word, thr)["word_span"] == []
+    assert waveform_actions({**per_word, "word_messages": [None] * 6}, thr)["word_span"] == []
+    table = gate_table(per_word, thr)
+    assert [r["admitted"] for r in table] == [True] * 4 + [False] * 2 and table[5]["message_ok"] is False
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key()
+    a, b, c = (np.arange(100, dtype=np.float32) + k for k in (0, 1000, 2000))
+    p0, p1, p2 = signed_chain(key, "s", [a, b, c])
+    audio, checks = reconstruct(pub, "s", [p0, p1, p2, p2, {"audio": a}])
+    assert np.array_equal(audio, np.concatenate([a, b, c]))
+    assert [x["reason"] for x in checks] == ["valid", "valid", "valid", "duplicate", "unsigned"]
+    assert not len(reconstruct(pub, "other", [p0])[0])
+    assert not len(reconstruct(pub, "s", [{**p0, "audio": a + 1}, p1, p2])[0])
+    # dropped first chunk, dropped middle chunk, truncated tail: all fail closed
+    for kept in ([p1, p2], [p0, p2], [p0, p1]):
+        assert not len(reconstruct(pub, "s", kept)[0])
+    # relabelled/reordered chunk breaks the signature; chunks from another chain break the hash chain
+    assert not len(reconstruct(pub, "s", [p0, {**p2, "index": 1}, {**p1, "index": 2}])[0])
+    q = signed_chain(key, "s", [a, c, b])
+    assert not len(reconstruct(pub, "s", [p0, q[1], p2])[0])
+    # signed bytes are the stored bytes; non-bytes or missing fields do not crash
+    assert reconstruct(pub, "s", [{**p0, "audio": a.astype("f8")}, p1, p2])[0].dtype == np.float32
+    for bad_item in ({**p0, "signature": "ab"}, {**p0, "signature": None}, {"index": 0, "signature": b"x"}):
+        assert not len(reconstruct(pub, "s", [bad_item])[0])
+    # reversed intact packets reassemble by signed index; malformed packets never crash
+    assert np.array_equal(reconstruct(pub, "s", [p2, p1, p0])[0], np.concatenate([a, b, c]))
+    for junk in (None, {**p0, "audio": None}, {**p0, "audio": np.ones((2, 5), "f4")},
+                 {**p0, "audio": np.full(5, np.nan, "f4")}, {**p0, "total": 10**30}, {**p0, "index": 10**30}):
+        assert not len(reconstruct(pub, "s", [junk, p1, p2])[0])
+    # replay: a verifier-issued nonce is consumed by one successful session
+    nonces = {"s"}
+    assert len(reconstruct(pub, "s", [p0, p1, p2], nonces)[0]) == 300 and not nonces
+    assert not len(reconstruct(pub, "s", [p0, p1, p2], nonces)[0])
+    assert not len(reconstruct(pub, "s", [p0, p1, p2], {"other"})[0])
+    p = np.r_[np.ones(100), np.zeros(100)].astype(np.float32)
+    assert transitions(p, 0.5, [(100, False)])[0]["error_ms"] == 0
+    assert len(PLAN["pairs"]) == 60 and len(PLAN["calibration"]) == 100 and len(PLAN["audit"]) == 300
+    splits = [{s["voice"] for s in PLAN[k]} for k in ["calibration", "audit", "pairs"]]
+    assert all(not (splits[i] & splits[j]) for i in range(3) for j in range(i))
+    print("PASS: parser, per-word spans, signed chain, boundaries, allocation")
+
+
+if __name__ == "__main__":
+    selfcheck()

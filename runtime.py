@@ -22,10 +22,12 @@ for name, relative in {
 
 import hashlib
 import shutil
+import tempfile
 import json
 import time
 import importlib.metadata
 import numpy as np
+from gates import SR, MESSAGE
 import soundfile as sf
 import torch
 import onnxruntime as ort
@@ -39,8 +41,6 @@ from faster_whisper import WhisperModel
 torch.set_num_threads(2)
 torch.set_num_interop_threads(2)
 torch.manual_seed(20261002)
-SR = 16000
-MESSAGE = [int(x) for x in "1010010110100101"]
 
 
 def espeak_config():
@@ -50,9 +50,8 @@ def espeak_config():
     data, lib = espeakng_loader.get_data_path(), espeakng_loader.get_library_path()
     if len(data) < 150:
         return EspeakConfig(data_path=data, lib_path=lib)
-    short = Path(f"/tmp/espeakng_loader-{os.getuid()}")
-    if not short.exists():
-        shutil.copytree(Path(lib).parent, short)
+    short = Path(tempfile.mkdtemp(prefix="espeakng_")) / "loader"  # private (0700) dir, not a shared /tmp path
+    shutil.copytree(Path(lib).parent, short)
     return EspeakConfig(data_path=str(short / "espeak-ng-data"), lib_path=str(short / Path(lib).name))
 
 

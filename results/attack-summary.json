@@ -16,7 +16,7 @@
       ],
       "one_sided95_upper": 1
     },
-    "benign_median_snr_db": 227.51811518903958,
+    "benign_median_snr_db": null,
     "gates": {
       "no_gate": {
         "unauthorized_mixed": {
@@ -946,5 +946,8 @@
       "opus_16k"
     ],
     "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
+  },
+  "sources": {
+    "attack": "cd6a31d65f7db116d31b7f5363471efabf6584ec632a2aa54ffeeefe5bf0206b"
   }
 }
