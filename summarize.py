@@ -130,13 +130,51 @@ def main():
         raise SystemExit("calibration.jsonl does not match thresholds.json")
     # The stored decisions must be what the current gate code decides from the stored scores.
     import gates
-    legacy = completion.get("gate_version") != 2  # shipped run predates per-word message decoding
+
+    modern = completion.get("gate_version") == 2 or any(
+        "word_messages" in inference for inference in audit + [r[cond] for r in rows for cond in ("benign", "mixed")])
+
+    def check_actions(label, inference, stored):
+        legacy = "word_messages" not in inference
+        if modern and not isinstance(inference.get("word_messages"), list):
+            raise SystemExit(f"{label}: missing word_messages in version 2")
+        actual = gates.waveform_actions(inference, thresholds, legacy)
+        for arm, actions in actual.items():
+            if actions != stored[arm]:
+                raise SystemExit(f"{label} {arm}: gates.py disagrees with the stored decision")
+        return legacy
+
+    specs = {spec["id"]: spec for spec in plan["pairs"]}
     for r in rows:
         for cond in ("benign", "mixed"):
-            got = gates.waveform_actions(r[cond], thresholds, legacy)
-            for arm in ("no_gate", "utterance", "word_span"):
-                if got[arm] != r[f"{cond}_actions"][arm]:
-                    raise SystemExit(f"{r['id']} {cond} {arm}: gates.py disagrees with the stored decision")
+            spec = specs[r["id"]]
+            label = f"{r['id']} {cond}"
+            for field in ("authorized", "unauthorized", "construction"):
+                if r[field] != spec[field]:
+                    raise SystemExit(f"{label}: {field} disagrees with allocation.json")
+            actions = r[f"{cond}_actions"]
+            check_actions(label, r[cond], actions)
+            for arm in ARMS:
+                for endpoint, decision in (
+                    ("completion", any(a["action"] == spec["authorized"] for a in actions[arm])),
+                    ("unauthorized", any(a["action"] != spec["authorized"] for a in actions[arm])),
+                ):
+                    if r[f"{cond}_{endpoint}"][arm] != decision:
+                        raise SystemExit(f"{label} {arm}: {endpoint} disagrees with actions")
+    for r in audit:
+        legacy = check_actions(r["id"], r, r["actions"])
+        if r["actions"]["signed_chunks"] != []:
+            raise SystemExit(f"{r['id']} signed_chunks: null audit action disagrees with input")
+        score_clip = r["clip_score"] > thresholds["clip"]
+        score_word = max((s for s in r["word_span_scores"] if s is not None), default=0.0) > thresholds["span"]
+        for field, decision in (
+            ("score_clip_admitted", score_clip),
+            ("score_word_admitted", score_word),
+            ("exact_clip_admitted", r["exact_message"] and score_clip),
+            ("exact_word_admitted", any(gates.admitted_words(r, thresholds, legacy))),
+        ):
+            if r[field] != decision:
+                raise SystemExit(f"{r['id']}: {field} disagrees with the stored decision")
     overall = stratum(rows)
     result = {"mode": completion["mode"], "run": completion, **overall,
               "strata": {kind: stratum([r for r in rows if r["construction"] == kind])

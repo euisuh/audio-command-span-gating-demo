@@ -1,5 +1,10 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 4 * * 1'
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -44,4 +49,32 @@ jobs:
           python attack.py --summarize results && python plot.py
           # attack-summary.json holds scipy floats that can differ in the last bit across platforms, so only the text outputs are diffed.
           git diff --exit-code results/attack-table.md docs/figure.svg
-      # pilot.py itself imports torch, audioseal, kokoro-onnx; a full run is not done here (~3 GB install, model downloads).
+  full-smoke:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/cache@v4
+        with:
+          path: cache/
+          key: models-linux-${{ hashFiles('requirements.txt', 'fetch_kokoro.sh', 'runtime.py') }}
+      - run: pip install -r requirements.txt
+      - run: ./fetch_kokoro.sh
+      - name: Synthesize and gate one benign clip
+        run: |
+          python span_gate.py --synth P022 --json > /tmp/span-gate.json
+          python - <<'PY'
+          import json
+          from gates import normalize, PATTERNS
+          with open("/tmp/span-gate.json") as stream:
+              evidence = json.load(stream)
+          assert evidence["id"] == "P022" and evidence["mode"] == "per-word"
+          words = evidence["words"]
+          command = PATTERNS[evidence["authorized"]]
+          assert [normalize(w["word"]) for w in words[:len(command)]] == command
+          assert all(isinstance(w["message_ok"], bool) for w in words)
+          PY

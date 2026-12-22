@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from cryptography.exceptions import InvalidSignature
@@ -18,7 +19,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 ROOT = Path(__file__).resolve().parent
 SR = 16000
 MIN_SPAN = 1280  # samples (80 ms): shorter spans are not sent to the detector and count as undecodable
-MAX_SAMPLES = 600 * SR  # per packet, 10 minutes
+MAX_SAMPLES = 600 * SR  # total per session, 10 minutes
+MAX_PACKETS = 1024
+NONCE_LOCK = Lock()
 MESSAGE = [int(x) for x in "1010010110100101"]
 PLAN = json.loads((ROOT / "allocation.json").read_text())
 PATTERNS = {k: v.split() for k, v in PLAN["actions"].items()}
@@ -130,10 +133,15 @@ def reconstruct(public, session, packets, nonces=None):
     nonces: optional set of verifier-issued, unused session ids. If given, `session` must be in it and is
     consumed on success, so a recorded valid session cannot be replayed."""
     empty = np.empty(0, dtype=np.float32)
-    if nonces is not None and session not in nonces:
-        return empty, [{"index": None, "accepted": False, "reason": "unknown_or_used_nonce"}]
+    if nonces is not None:
+        with NONCE_LOCK:
+            if session not in nonces:
+                return empty, [{"index": None, "accepted": False, "reason": "unknown_or_used_nonce"}]
+    samples = 0
     accepted, totals, checks = {}, set(), []
-    for item in packets:
+    for count, item in enumerate(packets, 1):
+        if count > MAX_PACKETS:
+            return empty, [{"index": None, "accepted": False, "reason": "packet_limit"}]
         if not isinstance(item, dict):
             checks.append({"index": None, "accepted": False, "reason": "malformed", "signature": ""})
             continue
@@ -143,14 +151,27 @@ def reconstruct(public, session, packets, nonces=None):
             reason = "invalid_session_or_index"
             if item.get("session") == session and type(index) is int and index >= 0:
                 try:
-                    if not isinstance(sig, bytes):
-                        raise TypeError("signature must be bytes")
-                    audio = np.array(item["audio"], dtype="<f4")  # verify and keep the same bytes
-                    if audio.ndim != 1 or len(audio) > MAX_SAMPLES or not np.isfinite(audio).all():
-                        raise ValueError("audio must be finite 1-D and bounded")
+                    if not isinstance(sig, bytes) or len(sig) != 64:
+                        raise ValueError("expected a 64-byte Ed25519 signature")
                     total, prev = item.get("total"), item.get("prev_sha")
-                    if type(total) is not int or not isinstance(prev, str):
-                        raise TypeError("total/prev_sha missing")
+                    if type(total) is not int or not 0 <= index < total <= MAX_PACKETS or not isinstance(prev, str) or len(prev) > 64:
+                        raise ValueError("invalid chain fields")
+                    raw = item["audio"]
+                    if not isinstance(raw, (list, tuple, np.ndarray)):
+                        raise TypeError("invalid audio container")
+                    if isinstance(raw, np.ndarray) and (raw.ndim != 1 or raw.dtype.kind not in "iuf"):
+                        raise ValueError("audio must be one-dimensional and numeric")
+                    size = len(raw)
+                    if size > MAX_SAMPLES:
+                        raise ValueError("packet too large")
+                    samples += size
+                    if samples > MAX_SAMPLES:
+                        return empty, [{"index": None, "accepted": False, "reason": "sample_limit"}]
+                    if not isinstance(raw, np.ndarray) and any(type(v) not in (int, float) for v in raw):
+                        raise ValueError("audio must be flat and numeric")
+                    audio = np.array(raw, dtype="<f4")  # verify and keep the same bytes
+                    if not np.isfinite(audio).all():
+                        raise ValueError("audio must be finite")
                     public.verify(sig, payload(session, index, audio, total, prev))
                     reason = "duplicate" if index in accepted else "valid"
                     if index not in accepted:
@@ -160,7 +181,7 @@ def reconstruct(public, session, packets, nonces=None):
                 except (InvalidSignature, ValueError, TypeError, KeyError, OverflowError, AttributeError):
                     reason = "invalid_signature"
         checks.append({"index": index, "accepted": valid, "reason": reason,
-                       "signature": sig.hex() if isinstance(sig, bytes) else ""})
+                       "signature": sig.hex() if isinstance(sig, bytes) and len(sig) == 64 else ""})
     if not accepted:
         return empty, checks
     total = next(iter(totals))
@@ -169,9 +190,13 @@ def reconstruct(public, session, packets, nonces=None):
     if not complete:
         checks.append({"index": None, "accepted": False, "reason": "incomplete_or_broken_chain"})
         return empty, checks
+    audio = np.concatenate([accepted[i][0] for i in range(total)])
     if nonces is not None:
-        nonces.discard(session)
-    return np.concatenate([accepted[i][0] for i in range(total)]), checks
+        with NONCE_LOCK:
+            if session not in nonces:
+                return empty, [{"index": None, "accepted": False, "reason": "unknown_or_used_nonce"}]
+            nonces.remove(session)
+    return audio, checks
 
 
 def transitions(p, threshold, truth):

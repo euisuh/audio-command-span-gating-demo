@@ -77,6 +77,47 @@ def summarize(directory):
     ids = {r["id"] for r in rows}
     if not all(sum(r["attack"] == a for r in rows) == len(ids) for a in ATTACKS):
         raise SystemExit("incomplete attack log")
+    complete = directory / "attack-complete.json"
+    run = json.loads(complete.read_text()) if complete.exists() else None
+    if not run or run["pairs"] != len(ids) or not ids:
+        raise SystemExit("run not complete for the rows in attack.jsonl")
+    plan = json.loads((ROOT / "allocation.json").read_text())["pairs"][:run["pairs"]]
+    specs = {spec["id"]: spec for spec in plan}
+    if ids != specs.keys() or any(r["attack"] not in ATTACKS for r in rows):
+        raise SystemExit("attack.jsonl does not match allocation.json ids or attack names")
+    from gates import waveform_actions
+    modern = run.get("gate_version") == 2 or any(
+        "word_messages" in r[cond].get("inference", {}) for r in rows for cond in ("benign", "mixed"))
+    threshold_path = directory / "attack-thresholds.json"
+    if not threshold_path.exists():
+        threshold_path = directory / "thresholds.json"
+    for key, path in (("thresholds_sha256", threshold_path),
+                      ("allocation_sha256", ROOT / "allocation.json")):
+        if modern and key not in run:
+            raise SystemExit(f"version 2 run lacks {key}")
+        if key in run and (not path.exists() or run[key] != sha(path)):
+            raise SystemExit(f"{key} does not match the file on disk")
+    thresholds = json.loads(threshold_path.read_text())
+    for r in rows:
+        spec = specs[r["id"]]
+        if any(r[field] != spec[field] for field in ("authorized", "unauthorized", "construction")):
+            raise SystemExit(f"{r['id']}: attack row disagrees with allocation.json")
+        for cond in ("benign", "mixed"):
+            data = r[cond]
+            inference = data.get("inference")
+            label = f"{r['id']} {r['attack']} {cond}"
+            if modern and (inference is None or not isinstance(inference.get("word_messages"), list)):
+                raise SystemExit(f"{label}: missing per-word inference in version 2")
+            if inference is None:
+                continue
+            if any(data[field] != inference[field] for field in ("exact_message", "clip_score")):
+                raise SystemExit(f"{label}: inference disagrees with stored clip evidence")
+            acts = waveform_actions(inference, thresholds, legacy="word_messages" not in inference)
+            for g in GATES:
+                completion = any(a["action"] == spec["authorized"] for a in acts[g])
+                unauthorized = any(a["action"] != spec["authorized"] for a in acts[g])
+                if data["completion"][g] != completion or data["unauthorized"][g] != unauthorized:
+                    raise SystemExit(f"{label} {g}: gates.py disagrees with the stored decision")
     out = {}
     table = ["| Attack | Gate | Unauthorized action, mixed | Blocked when ASR parsed it | Authorized completed, benign | Exact message, benign clip | Median SNR dB (benign, unaligned) |",
              "|---|---|---:|---:|---:|---:|---:|"]
@@ -102,28 +143,7 @@ def summarize(directory):
                                        "benign_completion": c}
             table.append(f"| {attack} | {g} | {u['count']}/{len(sub)} | {sum(blocked)}/{len(heard)} | {c['count']}/{len(sub)} | "
                          f"{exact['count']}/{len(sub)} | {'n/a' if snr is None else f'{snr:.1f}'} |")
-    complete = directory / "attack-complete.json"
-    out["run"] = json.loads(complete.read_text()) if complete.exists() else None
-    run = out["run"]
-    if not run or run["pairs"] != len(ids):
-        raise SystemExit("run not complete for the rows in attack.jsonl")
-    # Rows that store scores must match what the current gate code decides (older shipped rows do not).
-    from gates import waveform_actions
-    thresholds = json.loads((directory / "thresholds.json").read_text())
-    for r in rows:
-        for cond in ("benign", "mixed"):
-            if "inference" not in r[cond]:
-                continue
-            acts = waveform_actions(r[cond]["inference"], thresholds, legacy=run.get("gate_version") != 2)
-            for g in ("no_gate", "utterance", "word_span"):
-                want = {"completion": any(a["action"] == r["authorized"] for a in acts[g]),
-                        "unauthorized": any(a["action"] != r["authorized"] for a in acts[g])}
-                if any(r[cond][k][g] != v for k, v in want.items()):
-                    raise SystemExit(f"{r['id']} {r['attack']} {cond} {g}: gates.py disagrees with the stored decision")
-    # Runs after 2026-12-22 record the input hashes; older shipped runs predate that field.
-    for key, name in (("thresholds_sha256", "thresholds.json"), ("allocation_sha256", None)):
-        if key in run and run[key] != sha(directory / name if name else ROOT / "allocation.json"):
-            raise SystemExit(f"{key} does not match the file on disk")
+    out["run"] = run
     out["sources"] = {"attack": sha(directory / "attack.jsonl")}
     (directory / "attack-summary.json").write_text(json.dumps(out, indent=2) + "\n")
     (directory / "attack-table.md").write_text("\n".join(table) + "\n")
@@ -146,7 +166,7 @@ def main():
         raise SystemExit("Refuse overwrite: out/attack.jsonl")
     P.OUT.mkdir(exist_ok=True)
     thresholds = json.loads((ROOT / "results/thresholds.json").read_text())
-    P.dump("out/thresholds.json", thresholds)  # snapshot: --summarize out verifies this exact copy
+    P.dump("out/attack-thresholds.json", thresholds)  # snapshot: --summarize out verifies this exact copy
     tts = P.tts_model()
     generator, detector, asr = P.models()
     started = P.time.perf_counter()
@@ -182,7 +202,7 @@ def main():
         print(f"attack pairs: {number}/{args.pairs} ({ident})", flush=True)
     P.dump("out/attack-complete.json", {
         "finished_at": P.now(), "pairs": args.pairs, "elapsed_seconds": P.time.perf_counter() - started,
-        "attacks": list(ATTACKS), "gate_version": 2, "thresholds_sha256": sha(ROOT / "out/thresholds.json"),
+        "attacks": list(ATTACKS), "gate_version": 2, "thresholds_sha256": sha(P.OUT / "attack-thresholds.json"),
         "allocation_sha256": sha(ROOT / "allocation.json"),
         "ffmpeg": subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True).stdout.splitlines()[0]})
     print("COMPLETE", flush=True)
