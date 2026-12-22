@@ -42,18 +42,6 @@ def audio_file(name, audio):
             "samples": len(audio), "seconds": len(audio) / SR}
 
 
-def word_messages(detector, audio, words):
-    """Decode the 16-bit message on each word's own padded span; None if the span is unusable."""
-    out = []
-    for w in words:
-        span = word_bounds(len(audio), w)
-        try:
-            out.append(detect(detector, audio[span[0]:span[1]])[1] if span else None)
-        except Exception:  # span too short for the detector: fail closed
-            out.append(None)
-    return out
-
-
 def infer(detector, asr, audio, name, save=True):
     t = time.perf_counter()
     p, bits = detect(detector, audio)
@@ -63,7 +51,7 @@ def infer(detector, asr, audio, name, save=True):
     words = transcribe(asr, audio)
     asr_seconds = time.perf_counter() - t
     scores = [word_score(p, w) for w in words]
-    messages = word_messages(detector, audio, words)
+    messages = gates.word_messages(lambda span: detect(detector, span)[1], audio, words)
     info = {}
     if save:
         path = CACHE / "probabilities" / f"{name}.npy"
@@ -221,7 +209,7 @@ def main():
         run_nulls(tts, detector, asr, "audit", thresholds)
     run_pairs(tts, generator, detector, asr, thresholds, args.pairs)
     dump("out/run-complete.json", {"finished_at": now(), "elapsed_seconds": time.perf_counter() - started,
-                                   "mode": mode, "cache_bytes": resources(),
+                                   "mode": mode, "gate_version": 2, "cache_bytes": resources(),
                                    "threshold_sha256": sha(OUT / "thresholds.json")})
     print("COMPLETE", flush=True)
 

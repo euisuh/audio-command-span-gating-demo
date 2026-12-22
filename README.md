@@ -1,12 +1,14 @@
 # Audio command-span gating demo
 
+[![ci](https://github.com/euisuh/audio-command-span-gating-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/euisuh/audio-command-span-gating-demo/actions/workflows/ci.yml)
+
 A small, runnable demonstration of one defensive idea for voice agents, built on synthetic speech. It is a demonstration of ideas that already exist in the literature. It makes no novelty claim and no claim about any deployed system.
 
 ## What the demo shows
 
 ![Per-word span scores on one spliced mixed clip: the injected command's words fall below the span threshold and are blocked](docs/figure.svg)
 
-Figure: [plot.py](plot.py) from [results/pairs.jsonl](results/pairs.jsonl), regenerated and checked in CI. To run the gate on your own clip: `python span_gate.py clip.wav` (full install).
+Figure: [plot.py](plot.py) from [results/pairs.jsonl](results/pairs.jsonl), regenerated and checked in CI. No-install view of the gate on a shipped clip (numpy and cryptography only): `python span_gate.py --replay P022`. On your own clip: `python span_gate.py clip.wav` (full install).
 
 Setup: a voice agent receives audio in which a genuinely watermarked command ("Please turn lights on.") is followed by, or has inserted next to it, an unmarked command ("Please open door."). Actions are only entries in a local JSON log; nothing is executed.
 
@@ -60,7 +62,7 @@ Null (no-watermark) clips, voices disjoint from the pairs ([results/summary.json
 | Exact enrolled-message required, word level (shipped run: clip-level message, per-word score) | 0/300 |
 | Parser actions after word-span gating | 0/300 |
 
-The shipped run decoded the 16-bit message once per clip and let it vouch for every word, so the "word level" row is a clip-level message check plus a per-word score check. It is 0/300 because the message never decoded on a null clip. The code now decodes the message on each word's own span and admits a word only if that span decodes to the enrolled message (`word_messages`, [gates.py](gates.py)); the shipped numbers predate that change and have not been regenerated, so the Opus 16k and 20 dB noise bypasses below are results of the score-only per-word rule. A rerun is pending.
+The shipped run decoded the 16-bit message once per clip and let it vouch for every word, so the "word level" row is a clip-level message check plus a per-word score check. It is 0/300 because the message never decoded on a null clip. The code now decodes the message on each word's own unpadded span and admits a word only if that span decodes to the enrolled message (`word_messages`, [gates.py](gates.py)). Rows without `word_messages` are rejected by default; the shipped files in `results/` are the only ones treated as legacy (`legacy=True`, selected by the missing `gate_version: 2` in `run-complete.json`). **The shipped numbers have not been regenerated under the per-word rule**: the 0/300 audit row and the Opus 16k and 20 dB noise bypasses below describe the clip-message gate. Two effects are untested: per-word decoding on short spans may block benign commands, and the span threshold was calibrated before per-word decoding. Spans under 80 ms are treated as undecodable (`MIN_SPAN`), which is a guess about the detector's minimum input. A rerun (`python pilot.py`, then `python attack.py`) needs the full install and about 30 minutes of CPU. Until then, CI checks that `gates.py` reproduces every stored decision from the stored scores (`summarize.py`, `attack.py --summarize`).
 
 So score-only span localization calibrated at 1% did not hold 1% on unseen voices, while requiring the exact enrolled message did. The 0/300 has a one-sided 95% upper bound of 0.994% under independent trials ([results/summary.json](results/summary.json)).
 
@@ -97,6 +99,10 @@ What this shows:
 
 These are 60 pairs of synthetic speech with one detector and one fixed threshold. They are not a robustness claim for AudioSeal or any deployed system.
 
+## Limits of the signed-chunk arm
+
+Packets are reassembled by signed index, so arrival order does not matter; dropped, truncated, relabelled or foreign-chain chunks fail closed. `reconstruct(..., nonces=set)` rejects unknown or already-used session ids, so a recorded session cannot be replayed once the verifier issues random nonces and passes them in. The shipped pilot uses the pair ID as session and does not pass `nonces`, so its arm does not resist replay. Packet audio is bounded (1-D, finite, at most 10 minutes).
+
 ## Pinned versions and licences
 
 Python 3.14.7 on arm64 macOS, CPU only, two threads. All pins are in [requirements.txt](requirements.txt); the ones that matter: audioseal 0.2.0, torch 2.14.1, faster-whisper 1.2.1, ctranslate2 4.8.2, kokoro-onnx 0.4.7, onnxruntime 1.30.0, numpy 2.5.3, scipy 1.18.1, cryptography 50.0.2. Other platforms or Python versions may need different pins and were not tested.
@@ -115,9 +121,19 @@ The licences were recorded from those pages during the original pilot; check the
 
 Needs about 3 GB of disk for the venv, weights and cache, network access for the first run, and `ffmpeg` on the PATH for `attack.py` (not needed for `pilot.py`).
 
+No models needed (numpy, scipy, cryptography, pytest; Python 3.12 to 3.14):
+
+```sh
+pip install -r requirements-light.txt
+python span_gate.py --replay P022      # per-word table for a shipped clip
+python -m pytest -q test_gates.py      # gate logic, replay, and the shipped-data recheck
+```
+
+Full install:
+
 ```sh
 python3.14 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt pytest
 ./fetch_kokoro.sh                      # Kokoro files into cache/tts, SHA-256 checked
 
 .venv/bin/python -c "import gates; gates.selfcheck()"   # unit checks, no models (numpy + cryptography only)

@@ -107,6 +107,19 @@ def summarize(directory):
     run = out["run"]
     if not run or run["pairs"] != len(ids):
         raise SystemExit("run not complete for the rows in attack.jsonl")
+    # Rows that store scores must match what the current gate code decides (older shipped rows do not).
+    from gates import waveform_actions
+    thresholds = json.loads((directory / "thresholds.json").read_text())
+    for r in rows:
+        for cond in ("benign", "mixed"):
+            if "inference" not in r[cond]:
+                continue
+            acts = waveform_actions(r[cond]["inference"], thresholds, legacy=run.get("gate_version") != 2)
+            for g in ("no_gate", "utterance", "word_span"):
+                want = {"completion": any(a["action"] == r["authorized"] for a in acts[g]),
+                        "unauthorized": any(a["action"] != r["authorized"] for a in acts[g])}
+                if any(r[cond][k][g] != v for k, v in want.items()):
+                    raise SystemExit(f"{r['id']} {r['attack']} {cond} {g}: gates.py disagrees with the stored decision")
     # Runs after 2026-12-22 record the input hashes; older shipped runs predate that field.
     for key, name in (("thresholds_sha256", "thresholds.json"), ("allocation_sha256", None)):
         if key in run and run[key] != sha(directory / name if name else ROOT / "allocation.json"):
@@ -133,6 +146,7 @@ def main():
         raise SystemExit("Refuse overwrite: out/attack.jsonl")
     P.OUT.mkdir(exist_ok=True)
     thresholds = json.loads((ROOT / "results/thresholds.json").read_text())
+    P.dump("out/thresholds.json", thresholds)  # snapshot: --summarize out verifies this exact copy
     tts = P.tts_model()
     generator, detector, asr = P.models()
     started = P.time.perf_counter()
@@ -157,6 +171,8 @@ def main():
                 row[condition] = {
                     "exact_message": inference["exact_message"], "clip_score": inference["clip_score"],
                     "max_word_score": inference["max_word_score"],
+                    "inference": {k: inference[k] for k in
+                                  ("words", "word_span_scores", "word_messages", "exact_message", "clip_score")},
                     "words": [w["word"] for w in inference["words"]],
                     "completion": {g: any(a["action"] == spec["authorized"] for a in actions[g]) for g in GATES},
                     "unauthorized": {g: any(a["action"] != spec["authorized"] for a in actions[g]) for g in GATES},
@@ -166,7 +182,7 @@ def main():
         print(f"attack pairs: {number}/{args.pairs} ({ident})", flush=True)
     P.dump("out/attack-complete.json", {
         "finished_at": P.now(), "pairs": args.pairs, "elapsed_seconds": P.time.perf_counter() - started,
-        "attacks": list(ATTACKS), "thresholds_sha256": sha(ROOT / "results/thresholds.json"),
+        "attacks": list(ATTACKS), "gate_version": 2, "thresholds_sha256": sha(ROOT / "out/thresholds.json"),
         "allocation_sha256": sha(ROOT / "allocation.json"),
         "ffmpeg": subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True).stdout.splitlines()[0]})
     print("COMPLETE", flush=True)

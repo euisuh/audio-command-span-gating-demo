@@ -3,11 +3,16 @@ on: [push, pull_request]
 jobs:
   check:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python }}
+      - name: light dependencies (no models)
+        run: pip install -r requirements-light.txt
       - name: lint (syntax errors, undefined names)
         run: pip install ruff && ruff check --select E9,F63,F7,F82 .
       - name: compile
@@ -16,7 +21,6 @@ jobs:
         run: shellcheck fetch_kokoro.sh
       - name: recheck shipped numbers (scipy only, no models)
         run: |
-          pip install numpy==2.5.3 scipy==1.18.1
           git show HEAD:results/summary.json > /tmp/committed.json
           python summarize.py --dir results
           # Floats can differ in the last bit between platforms (the shipped run was arm64 macOS), so compare with a tolerance.
@@ -35,7 +39,6 @@ jobs:
           PY
       - name: gate logic and derived files (no models)
         run: |
-          pip install pytest cryptography
           pytest -q test_gates.py
           python allocation.py && git diff --exit-code allocation.json
           python attack.py --summarize results && python plot.py

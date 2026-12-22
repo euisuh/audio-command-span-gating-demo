@@ -128,6 +128,15 @@ def main():
             raise SystemExit(f"{name}.jsonl does not match allocation.json ids")
     if full and "calibration_sha256" in thresholds and thresholds["calibration_sha256"] != sha(DIR / "calibration.jsonl"):
         raise SystemExit("calibration.jsonl does not match thresholds.json")
+    # The stored decisions must be what the current gate code decides from the stored scores.
+    import gates
+    legacy = completion.get("gate_version") != 2  # shipped run predates per-word message decoding
+    for r in rows:
+        for cond in ("benign", "mixed"):
+            got = gates.waveform_actions(r[cond], thresholds, legacy)
+            for arm in ("no_gate", "utterance", "word_span"):
+                if got[arm] != r[f"{cond}_actions"][arm]:
+                    raise SystemExit(f"{r['id']} {cond} {arm}: gates.py disagrees with the stored decision")
     overall = stratum(rows)
     result = {"mode": completion["mode"], "run": completion, **overall,
               "strata": {kind: stratum([r for r in rows if r["construction"] == kind])
