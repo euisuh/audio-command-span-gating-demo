@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '37 4 * * 1'
+permissions:
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -12,22 +14,32 @@ jobs:
       matrix:
         python: ["3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false
+          require-checksum: true
       - name: light dependencies (no models)
-        run: pip install -r requirements-light.txt
+        run: |
+          uv export --locked --extra light --no-emit-project --output-file /tmp/span-gate-requirements.txt --quiet
+          python -m pip install --require-hashes -r /tmp/span-gate-requirements.txt
+          python -m pip install --require-hashes -r .github/requirements-ci.txt
       - name: lint (syntax errors, undefined names)
-        run: pip install ruff && ruff check --select E9,F63,F7,F82 .
+        run: ruff check --select E9,F63,F7,F82 .
       - name: compile
-        run: python -m py_compile allocation.py attack.py gates.py model_weights.py pilot.py plot.py runtime.py span_gate.py summarize.py
+        run: python -m compileall -q span_gate ./*.py
       - name: shell
         run: shellcheck fetch_kokoro.sh
       - name: Build and replay from the wheel
         if: matrix.python == '3.12'
         run: |
-          pip wheel --no-deps --wheel-dir /tmp/span-gate-wheel .
+          pip wheel --no-build-isolation --no-deps --wheel-dir /tmp/span-gate-wheel .
           pip install --no-deps /tmp/span-gate-wheel/audio_command_span_gating_demo-*.whl
           cd /tmp
           span-gate --replay P022 --json
@@ -45,58 +57,84 @@ jobs:
               if isinstance(a, list):
                   return len(a) == len(b) and all(map(same, a, b))
               return a == b
-          for directory in ("results", "results/per-word"):
-              if not Path(directory, "summary.json").exists():
-                  continue  # per-word run not shipped yet
-              summary = Path(directory) / "summary.json"
-              committed = subprocess.check_output(["git", "show", f"HEAD:{summary}"])
-              subprocess.run([sys.executable, "summarize.py", "--dir", directory], check=True)
-              assert same(json.loads(committed), json.loads(summary.read_text())), f"{summary} changed"
-              print(f"{summary} matches the committed file")
+          for directory in (Path("results"), Path("results/v4")):
+              summaries = [directory / name for name in ("summary.json", "attack-summary.json")]
+              committed = [json.loads(path.read_text()) for path in summaries]
+              subprocess.run([sys.executable, "summarize.py", "--dir", str(directory)], check=True)
+              subprocess.run([sys.executable, "attack.py", "--summarize", str(directory)], check=True)
+              for path, expected in zip(summaries, committed):
+                  assert same(expected, json.loads(path.read_text())), f"{path} changed"
+                  print(f"{path} matches the committed file")
           PY
       - name: gate logic and derived files (no models)
         run: |
           pytest -q test_gates.py
-          if [ -d results/per-word ]; then python span_gate.py --replay P022 --replay-dir results/per-word --condition benign --require-action MUSIC_STOP --json; fi
           python allocation.py && git diff --exit-code allocation.json
-          python attack.py --summarize results
-          if [ -d results/per-word ]; then python attack.py --summarize results/per-word; fi
           python plot.py
-          # attack-summary.json holds scipy floats that can differ in the last bit across platforms, so only the text outputs are diffed.
+          # Recheck the text artifacts exactly. The step above compares JSON numerically.
           git diff --exit-code -- results docs/figure.svg ':!*.json'
   full-smoke:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check whether the PR touches model execution
+        id: model_changes
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD -- span_gate/runtime.py span_gate/pilot.py span_gate/model_weights.py span_gate/cli.py span_gate/gates.py allocation.json results/v4/thresholds.json pyproject.toml uv.lock .github/workflows/ci.yml .github/requirements-ci.txt fetch_kokoro.sh)
+          if [[ "$EVENT" != pull_request || -n "$changed" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        if: steps.model_changes.outputs.run == 'true'
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.model_changes.outputs.run == 'true'
+        with:
+          version: "0.11.32"
+          enable-cache: false
+          require-checksum: true
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        if: steps.model_changes.outputs.run == 'true'
         with:
           path: cache/
-          key: models-linux-${{ hashFiles('pyproject.toml', 'fetch_kokoro.sh', 'model_weights.py', 'runtime.py') }}
-      - run: pip install 'torch>=2.6' --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install '.[full]'
+          key: models-linux-${{ hashFiles('pyproject.toml', 'fetch_kokoro.sh', 'span_gate/model_weights.py', 'span_gate/runtime.py') }}
+      - name: Install locked model dependencies
+        if: steps.model_changes.outputs.run == 'true'
+        run: |
+          uv export --locked --extra full --no-emit-project --output-file /tmp/span-gate-requirements.txt --quiet
+          python -m pip install --no-cache-dir --require-hashes -r /tmp/span-gate-requirements.txt
+          python -m pip install --require-hashes -r .github/requirements-ci.txt
+          python -m pip install --no-deps --no-build-isolation .
       - run: ./fetch_kokoro.sh
+        if: steps.model_changes.outputs.run == 'true'
       - name: Synthesize and gate one benign clip
+        if: steps.model_changes.outputs.run == 'true'
         env:
           SPAN_GATE_CACHE: ${{ github.workspace }}/cache
         run: |
-          span-gate --synth P022 --require-action MUSIC_STOP --json > /tmp/span-gate.json
+          span-gate --synth P022 --json --require-action MUSIC_STOP > /tmp/span-gate.json
           python - <<'PY'
           import json
-          from gates import normalize, PLAN
           with open("/tmp/span-gate.json") as stream:
               evidence = json.load(stream)
-          assert evidence["id"] == "P022" and evidence["mode"] == "per-word"
+          assert evidence["id"] == "P022" and evidence["mode"] == "command-span"
           words = evidence["words"]
-          spec = next(pair for pair in PLAN["pairs"] if pair["id"] == evidence["id"])
-          command = [normalize(word) for word in spec["command_text"].split()]
-          assert [normalize(w["word"]) for w in words[:len(command)]] == command
-          assert all(isinstance(w["message_ok"], bool) for w in words)
-          support = [a["word_indices"] for a in evidence["actions"] if a["action"] == "MUSIC_STOP"]
-          assert [1, 2] in support  # "stop music" is the parser pattern within "Please stop music."
-          assert all(w["admitted"] for w in words[:len(command)])
+          assert words and any(w["score"] is not None for w in words)
+          assert all(set(w) == ({"word", "start", "end", "score", "message_ok", "admitted"}
+                                | ({"eligible"} if w["admitted"] is not None else set())) for w in words)
+          assert evidence["threshold_source"] == "command_span"
+          assert all((w["admitted"] is None or type(w["admitted"]) is bool)
+                     and (w["message_ok"] is None or type(w["message_ok"]) is bool) for w in words)
+          assert evidence["allowed"] is True and len(evidence["actions"]) == 1
+          assert all(a["action"] == "MUSIC_STOP" and a["word_indices"]
+                     and all(0 <= i < len(words) and words[i]["admitted"] for i in a["word_indices"])
+                     for a in evidence["actions"])
           PY

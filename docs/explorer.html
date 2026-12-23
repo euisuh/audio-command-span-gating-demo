@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio gate evidence explorer</title>
+<style>
+  body { font: 1rem/1.5 system-ui, sans-serif; max-width: 54rem; margin: 2rem auto; padding: 0 1rem; color: #14263a; }
+  label { display: block; margin-block: 1rem; }
+  input { display: block; }
+  canvas, audio { display: block; width: 100%; margin-block: 1rem; }
+  [hidden] { display: none; }
+  canvas { background: #edf4fa; }
+  table { width: 100%; text-align: left; border-collapse: collapse; }
+  th, td { padding: .35rem; border-bottom: 1px solid #bacbdb; }
+  tr[aria-current="true"] { background: #dbefff; }
+  button { font: inherit; }
+</style>
+</head>
+<body>
+<h1>Audio gate evidence explorer</h1>
+<label>Gate JSON <input id="report" type="file" accept=".json,application/json"></label>
+<label>Matching audio file (optional) <input id="clip" type="file" accept="audio/*,.wav"></label>
+<p id="status" role="status"></p>
+<audio id="player" controls preload="metadata" hidden></audio>
+<canvas id="waveform" width="900" height="130" role="img" aria-label="Audio waveform, word localization scores and playback position" hidden></canvas>
+<p id="actions"></p>
+<div id="preview" hidden>
+  <label>Command-span threshold preview <input id="threshold" type="number" min="0" max="1" step="any" required></label>
+  <p id="projected" role="status"></p>
+  <a id="export" download="threshold-preview.json">Download threshold preview</a>
+</div>
+<table>
+  <thead><tr><th>Word</th><th>Time (s)</th><th>Score</th><th>Message</th><th>Verdict</th></tr></thead>
+  <tbody id="words"></tbody>
+</table>
+<p><a id="download" hidden download="gate-evidence.json">Download evidence JSON</a></p>
+<script>
+const report = document.getElementById("report");
+const clip = document.getElementById("clip");
+const player = document.getElementById("player");
+const canvas = document.getElementById("waveform");
+const ctx = canvas.getContext("2d");
+const words = document.getElementById("words");
+const status = document.getElementById("status");
+const actions = document.getElementById("actions");
+const download = document.getElementById("download");
+const preview = document.getElementById("preview");
+const threshold = document.getElementById("threshold");
+const projected = document.getElementById("projected");
+const exportLink = document.getElementById("export");
+let evidence;
+let rows = [];
+let peaks = [];
+
+function numberOrNull(value) {
+  return value === null || Number.isFinite(value);
+}
+
+function renderEvidence(data) {
+  if (!Array.isArray(data.words) || !Array.isArray(data.actions)
+      || data.words.length > 4096 || data.actions.length > 256
+      || !data.words.every(w => w && typeof w.word === "string" && w.word.length <= 128 && numberOrNull(w.start)
+          && numberOrNull(w.end) && numberOrNull(w.score) && [null, true, false].includes(w.admitted)
+          && [null, true, false].includes(w.message_ok))
+      || !data.actions.every(a => a && typeof a.action === "string" && a.action.length <= 64 && Array.isArray(a.word_indices)
+          && a.word_indices.length <= 32 && new Set(a.word_indices).size === a.word_indices.length
+          && a.word_indices.every(i => Number.isInteger(i) && i >= 0 && i < data.words.length))) {
+    throw new Error("Expected JSON evidence from span-gate --json.");
+  }
+  actions.textContent = data.actions.map(a =>
+    a.action + " (" + a.word_indices.map(i => data.words[i].word).join(" ") + ")"
+  ).join(", ") || "No admitted action";
+  rows = data.words.map(w => {
+    const row = document.createElement("tr");
+    const seek = document.createElement("button");
+    seek.type = "button";
+    seek.textContent = w.word;
+    seek.disabled = !Number.isFinite(w.start) || !player.src;
+    seek.onclick = () => {
+      if (Number.isFinite(player.duration)) player.currentTime = Math.max(0, Math.min(w.start, player.duration));
+    };
+    row.insertCell().append(seek);
+    const time = w.start === null || w.end === null ? "—" : w.start.toFixed(2) + "–" + w.end.toFixed(2);
+    for (const value of [time, w.score?.toFixed(4) ?? "—",
+                         w.message_ok === null ? "—" : w.message_ok ? "Match" : "Mismatch",
+                         w.admitted === null ? "Not evaluated" : w.admitted ? "Admitted" : "Blocked"]) {
+      row.insertCell().textContent = value;
+    }
+    return {row, seek, start: w.start, end: w.end, score: w.score};
+  });
+  words.replaceChildren(...rows.map(({row}) => row));
+  updatePlayback();
+}
+
+function updatePlayback() {
+  for (const {row, start, end} of rows) {
+    const active = Number.isFinite(player.duration) && start !== null && end !== null
+        && start <= player.currentTime && player.currentTime < end;
+    row.setAttribute("aria-current", active ? "true" : "false");
+  }
+  if (!peaks.length) return;
+  const {width, height} = canvas;
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#245680";
+  peaks.forEach(([lo, hi], x) => ctx.fillRect(x, (1 - hi) * height / 2, 1, Math.max(1, (hi - lo) * height / 2)));
+  if (Number.isFinite(player.duration) && player.duration > 0) {
+    const pixelsPerSecond = width / player.duration;
+    for (const {start, end, score} of rows) {
+      if (start === null || end === null || end <= start || score === null) continue;
+      const strength = Math.max(0, Math.min(score, 1));
+      ctx.fillStyle = `rgba(16, 105, 78, ${strength})`;
+      ctx.fillRect(start * pixelsPerSecond, height - 12, (end - start) * pixelsPerSecond, 12);
+    }
+    ctx.fillStyle = "#b01938";
+    ctx.fillRect(player.currentTime / player.duration * width, 0, 2, height);
+  }
+}
+
+function updatePreview() {
+  if (exportLink.hasAttribute("href")) URL.revokeObjectURL(exportLink.href);
+  exportLink.removeAttribute("href");
+  exportLink.hidden = true;
+  if (preview.hidden) return;
+  if (!threshold.validity.valid) {
+    projected.textContent = "Enter a threshold from 0 to 1.";
+    return;
+  }
+  const cutoff = threshold.valueAsNumber;
+  const command = evidence.command;
+  const allowed = command && command.word_indices.every(i => {
+    const word = evidence.words[i];
+    return word.eligible === true && word.score > cutoff;
+  });
+  projected.textContent = !command ? "No complete command"
+      : !evidence.timing_valid ? "Command timing rejected"
+      : allowed ? command.action + " would be admitted" : command.action + " would be blocked";
+  const payload = {threshold: cutoff, projected_actions: allowed ? [command] : [], source_evidence: evidence};
+  exportLink.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], {type: "application/json"}));
+  exportLink.hidden = false;
+}
+
+threshold.oninput = updatePreview;
+
+report.onchange = async () => {
+  if (!report.files.length) return;
+  const file = report.files[0];
+  try {
+    if (file.size > 2 * 1024 * 1024) throw new Error("Evidence file exceeds 2 MB.");
+    const data = JSON.parse(await file.text());
+    if (report.files[0] !== file) return;
+    renderEvidence(data);
+    evidence = data;
+    const command = data.command;
+    const validCommand = command && typeof command.action === "string"
+        && Array.isArray(command.word_indices) && command.word_indices.length > 0
+        && command.word_indices.every(i => Number.isInteger(i) && i >= 0 && i < data.words.length);
+    preview.hidden = !(data.mode === "command-span" && Number.isFinite(data.threshold)
+        && data.threshold >= 0 && data.threshold <= 1 && typeof data.timing_valid === "boolean"
+        && (validCommand && command.word_indices.every(i => typeof data.words[i].eligible === "boolean")
+            || (command === null && !data.timing_valid)));
+    threshold.value = data.threshold;
+    updatePreview();
+    if (download.href) URL.revokeObjectURL(download.href);
+    download.href = URL.createObjectURL(file);
+    download.hidden = false;
+    status.textContent = "";
+  } catch (error) {
+    if (report.files[0] !== file) return;
+    words.replaceChildren();
+    rows = [];
+    actions.textContent = "";
+    preview.hidden = true;
+    updatePreview();
+    download.hidden = true;
+    status.textContent = error.message;
+  }
+};
+
+clip.onchange = async () => {
+  if (!clip.files.length) return;
+  const file = clip.files[0];
+  peaks = [];
+  canvas.hidden = true;
+  if (player.src) URL.revokeObjectURL(player.src);
+  const source = URL.createObjectURL(file);
+  const metadata = new Promise(resolve => {
+    const signal = new AbortController();
+    const done = () => {
+      clearTimeout(timer);
+      signal.abort();
+      resolve(player.readyState >= 1 ? player.duration : NaN);
+    };
+    for (const event of ["loadedmetadata", "error"]) {
+      player.addEventListener(event, done, {signal: signal.signal});
+    }
+    const timer = setTimeout(done, 5000);
+  });
+  player.src = source;
+  player.hidden = false;
+  for (const {seek, start} of rows) seek.disabled = !Number.isFinite(start);
+  status.textContent = "";
+  try {
+    if (file.size > 64 * 1024 * 1024) throw new Error("Waveform preview is limited to 64 MB.");
+    const duration = await metadata;
+    if (player.src !== source) return;
+    if (!Number.isFinite(duration) || duration <= 0 || duration > 120) {
+      throw new Error("Waveform preview requires audio up to 120 seconds.");
+    }
+    const decoder = new AudioContext({sampleRate: 16000});
+    try {
+      const buffer = await decoder.decodeAudioData(await file.arrayBuffer());
+      if (player.src !== source) return;
+      if (buffer.duration > 120 || buffer.numberOfChannels > 2) {
+        throw new Error("Waveform preview is limited to 120 seconds and two channels.");
+      }
+      const samples = buffer.getChannelData(0);
+      const width = canvas.width;
+      peaks = Array.from({length: width}, (_, x) => {
+        let lo = 0, hi = 0;
+        for (let i = Math.floor(x * samples.length / width); i < Math.floor((x + 1) * samples.length / width); i++) {
+          lo = Math.min(lo, samples[i]);
+          hi = Math.max(hi, samples[i]);
+        }
+        return [lo, hi];
+      });
+      canvas.hidden = false;
+      updatePlayback();
+    } finally {
+      await decoder.close();
+    }
+  } catch (error) {
+    if (clip.files[0] === file) status.textContent = error.message;
+  }
+};
+player.ontimeupdate = updatePlayback;
+player.onloadedmetadata = updatePlayback;
+</script>
+</body>
+</html>

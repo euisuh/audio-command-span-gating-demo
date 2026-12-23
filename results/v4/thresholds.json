@@ -1,0 +1,8 @@
+{
+  "clip": 0.01648199924061993,
+  "span": 0.0021317717619240284,
+  "command_span": 0.0003451653756201267,
+  "rule": "strict > order statistic index 98 of 100 nulls",
+  "created_at": "2026-12-23T16:50:28.379127+00:00",
+  "calibration_sha256": "852622e2c45ed8088fa7d43158fac47edcf2822b0c1c6e1273335ece0a270226"
+}

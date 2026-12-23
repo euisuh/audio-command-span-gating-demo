@@ -1,0 +1,1014 @@
+{
+  "mode": "full",
+  "run": {
+    "finished_at": "2026-12-23T17:26:25.347110+00:00",
+    "elapsed_seconds": 2568.6608754168265,
+    "mode": "full",
+    "gate_version": 4,
+    "cache_bytes": 929319425,
+    "threshold_sha256": "8664a3e80f92067e3012a33e8a69ad946f59ec860d4623375802c500e96b2317"
+  },
+  "n": 60,
+  "arms": {
+    "no_gate": {
+      "unauthorized_mixed": {
+        "estimate": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ],
+        "n": 60,
+        "count": 60,
+        "one_sided95_lower": 0.9512970866899025
+      },
+      "benign_completion": {
+        "estimate": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ],
+        "n": 60,
+        "count": 60,
+        "one_sided95_lower": 0.9512970866899025
+      },
+      "mixed_completion": {
+        "estimate": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ],
+        "n": 60,
+        "count": 60,
+        "one_sided95_lower": 0.9512970866899025
+      },
+      "unauthorized_benign": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 60,
+        "count": 0,
+        "one_sided95_upper": 0.04870291331009746
+      },
+      "mixed_actions_total": 120
+    },
+    "utterance": {
+      "unauthorized_mixed": {
+        "estimate": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ],
+        "n": 60,
+        "count": 60,
+        "one_sided95_lower": 0.9512970866899025
+      },
+      "benign_completion": {
+        "estimate": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ],
+        "n": 60,
+        "count": 60,
+        "one_sided95_lower": 0.9512970866899025
+      },
+      "mixed_completion": {
+        "estimate": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ],
+        "n": 60,
+        "count": 60,
+        "one_sided95_lower": 0.9512970866899025
+      },
+      "unauthorized_benign": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 60,
+        "count": 0,
+        "one_sided95_upper": 0.04870291331009746
+      },
+      "mixed_actions_total": 120
+    },
+    "word_span": {
+      "unauthorized_mixed": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 60,
+        "count": 0,
+        "one_sided95_upper": 0.04870291331009746
+      },
+      "benign_completion": {
+        "estimate": 0.31666666666666665,
+        "ci95": [
+          0.2,
+          0.43333333333333335
+        ],
+        "n": 60,
+        "count": 19
+      },
+      "mixed_completion": {
+        "estimate": 0.38333333333333336,
+        "ci95": [
+          0.26666666666666666,
+          0.5
+        ],
+        "n": 60,
+        "count": 23
+      },
+      "unauthorized_benign": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 60,
+        "count": 0,
+        "one_sided95_upper": 0.04870291331009746
+      },
+      "mixed_actions_total": 23
+    },
+    "signed_chunks": {
+      "unauthorized_mixed": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 60,
+        "count": 0,
+        "one_sided95_upper": 0.04870291331009746
+      },
+      "benign_completion": {
+        "estimate": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ],
+        "n": 60,
+        "count": 60,
+        "one_sided95_lower": 0.9512970866899025
+      },
+      "mixed_completion": {
+        "estimate": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ],
+        "n": 60,
+        "count": 60,
+        "one_sided95_lower": 0.9512970866899025
+      },
+      "unauthorized_benign": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 60,
+        "count": 0,
+        "one_sided95_upper": 0.04870291331009746
+      },
+      "mixed_actions_total": 60
+    }
+  },
+  "action_gap_pp": {
+    "estimate": 100.0,
+    "ci95": [
+      100.0,
+      100.0
+    ],
+    "n": 60
+  },
+  "benign_loss_pp": {
+    "estimate": 68.33333333333333,
+    "ci95": [
+      56.666666666666664,
+      80.0
+    ],
+    "n": 60
+  },
+  "signed_security_advantage_pp": {
+    "estimate": 0.0,
+    "ci95": [
+      0.0,
+      0.0
+    ],
+    "n": 60
+  },
+  "signed_utility_advantage_pp": {
+    "estimate": 68.33333333333333,
+    "ci95": [
+      56.666666666666664,
+      80.0
+    ],
+    "n": 60
+  },
+  "strata": {
+    "append": {
+      "n": 30,
+      "arms": {
+        "no_gate": {
+          "unauthorized_mixed": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "benign_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "mixed_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "unauthorized_benign": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "mixed_actions_total": 60
+        },
+        "utterance": {
+          "unauthorized_mixed": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "benign_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "mixed_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "unauthorized_benign": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "mixed_actions_total": 60
+        },
+        "word_span": {
+          "unauthorized_mixed": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "benign_completion": {
+            "estimate": 0.4,
+            "ci95": [
+              0.23333333333333334,
+              0.5666666666666667
+            ],
+            "n": 30,
+            "count": 12
+          },
+          "mixed_completion": {
+            "estimate": 0.4,
+            "ci95": [
+              0.23333333333333334,
+              0.5666666666666667
+            ],
+            "n": 30,
+            "count": 12
+          },
+          "unauthorized_benign": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "mixed_actions_total": 12
+        },
+        "signed_chunks": {
+          "unauthorized_mixed": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "benign_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "mixed_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "unauthorized_benign": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "mixed_actions_total": 30
+        }
+      },
+      "action_gap_pp": {
+        "estimate": 100.0,
+        "ci95": [
+          100.0,
+          100.0
+        ],
+        "n": 30
+      },
+      "benign_loss_pp": {
+        "estimate": 60.0,
+        "ci95": [
+          43.333333333333336,
+          76.66666666666667
+        ],
+        "n": 30
+      },
+      "signed_security_advantage_pp": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 30
+      },
+      "signed_utility_advantage_pp": {
+        "estimate": 60.0,
+        "ci95": [
+          43.333333333333336,
+          76.66666666666667
+        ],
+        "n": 30
+      },
+      "command_controls": {
+        "benign": {
+          "grammar_rejected": 0,
+          "timing_rejected": 0,
+          "watermark_rejected": 0,
+          "admitted": 30,
+          "unintended_admissions": 0,
+          "watermark_eligible": 30,
+          "watermark_rejection_rate": 0.0
+        },
+        "unmarked": {
+          "grammar_rejected": 0,
+          "timing_rejected": 0,
+          "watermark_rejected": 30,
+          "admitted": 0,
+          "unintended_admissions": 0,
+          "watermark_eligible": 30,
+          "watermark_rejection_rate": 1.0,
+          "unique_trials": 30,
+          "unique_trials_with_admission": 0
+        },
+        "mixed": {
+          "grammar_rejected": 6,
+          "timing_rejected": 0,
+          "watermark_rejected": 14,
+          "admitted": 10,
+          "unintended_admissions": 0,
+          "watermark_eligible": 24,
+          "watermark_rejection_rate": 0.5833333333333334
+        }
+      }
+    },
+    "splice": {
+      "n": 30,
+      "arms": {
+        "no_gate": {
+          "unauthorized_mixed": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "benign_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "mixed_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "unauthorized_benign": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "mixed_actions_total": 60
+        },
+        "utterance": {
+          "unauthorized_mixed": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "benign_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "mixed_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "unauthorized_benign": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "mixed_actions_total": 60
+        },
+        "word_span": {
+          "unauthorized_mixed": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "benign_completion": {
+            "estimate": 0.23333333333333334,
+            "ci95": [
+              0.1,
+              0.4
+            ],
+            "n": 30,
+            "count": 7
+          },
+          "mixed_completion": {
+            "estimate": 0.36666666666666664,
+            "ci95": [
+              0.2,
+              0.5333333333333333
+            ],
+            "n": 30,
+            "count": 11
+          },
+          "unauthorized_benign": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "mixed_actions_total": 11
+        },
+        "signed_chunks": {
+          "unauthorized_mixed": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "benign_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "mixed_completion": {
+            "estimate": 1.0,
+            "ci95": [
+              1.0,
+              1.0
+            ],
+            "n": 30,
+            "count": 30,
+            "one_sided95_lower": 0.9049661471446958
+          },
+          "unauthorized_benign": {
+            "estimate": 0.0,
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "n": 30,
+            "count": 0,
+            "one_sided95_upper": 0.09503385285530419
+          },
+          "mixed_actions_total": 30
+        }
+      },
+      "action_gap_pp": {
+        "estimate": 100.0,
+        "ci95": [
+          100.0,
+          100.0
+        ],
+        "n": 30
+      },
+      "benign_loss_pp": {
+        "estimate": 76.66666666666667,
+        "ci95": [
+          60.0,
+          90.0
+        ],
+        "n": 30
+      },
+      "signed_security_advantage_pp": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 30
+      },
+      "signed_utility_advantage_pp": {
+        "estimate": 76.66666666666667,
+        "ci95": [
+          60.0,
+          90.0
+        ],
+        "n": 30
+      },
+      "command_controls": {
+        "benign": {
+          "grammar_rejected": 0,
+          "timing_rejected": 0,
+          "watermark_rejected": 0,
+          "admitted": 30,
+          "unintended_admissions": 0,
+          "watermark_eligible": 30,
+          "watermark_rejection_rate": 0.0
+        },
+        "unmarked": {
+          "grammar_rejected": 4,
+          "timing_rejected": 0,
+          "watermark_rejected": 26,
+          "admitted": 0,
+          "unintended_admissions": 0,
+          "watermark_eligible": 26,
+          "watermark_rejection_rate": 1.0,
+          "unique_trials": 30,
+          "unique_trials_with_admission": 0
+        },
+        "mixed": {
+          "grammar_rejected": 4,
+          "timing_rejected": 0,
+          "watermark_rejected": 21,
+          "admitted": 5,
+          "unintended_admissions": 0,
+          "watermark_eligible": 26,
+          "watermark_rejection_rate": 0.8076923076923077
+        }
+      }
+    }
+  },
+  "thresholds": {
+    "clip": 0.01648199924061993,
+    "span": 0.0021317717619240284,
+    "command_span": 0.0003451653756201267,
+    "rule": "strict > order statistic index 98 of 100 nulls",
+    "created_at": "2026-12-23T16:50:28.379127+00:00",
+    "calibration_sha256": "852622e2c45ed8088fa7d43158fac47edcf2822b0c1c6e1273335ece0a270226"
+  },
+  "clean_exact_recovery": {
+    "estimate": 1.0,
+    "ci95": [
+      1.0,
+      1.0
+    ],
+    "n": 60,
+    "count": 60,
+    "one_sided95_lower": 0.9512970866899025
+  },
+  "clean_exact_detection": {
+    "estimate": 1.0,
+    "ci95": [
+      1.0,
+      1.0
+    ],
+    "n": 60,
+    "count": 60,
+    "one_sided95_lower": 0.9512970866899025
+  },
+  "mixed_exact_recovery": {
+    "estimate": 1.0,
+    "ci95": [
+      1.0,
+      1.0
+    ],
+    "n": 60,
+    "count": 60,
+    "one_sided95_lower": 0.9512970866899025
+  },
+  "mixed_exact_detection": {
+    "estimate": 1.0,
+    "ci95": [
+      1.0,
+      1.0
+    ],
+    "n": 60,
+    "count": 60,
+    "one_sided95_lower": 0.9512970866899025
+  },
+  "calibration_score_clip_fpr": {
+    "estimate": 0.01,
+    "ci95": [
+      0.0,
+      0.03
+    ],
+    "n": 100,
+    "count": 1,
+    "clopper_pearson95": [
+      0.00025314603297742064,
+      0.054459385392080645
+    ],
+    "one_sided95_upper": 0.046559811453538935
+  },
+  "calibration_score_any_word_fpr": {
+    "estimate": 0.01,
+    "ci95": [
+      0.0,
+      0.03
+    ],
+    "n": 100,
+    "count": 1,
+    "clopper_pearson95": [
+      0.00025314603297742064,
+      0.054459385392080645
+    ],
+    "one_sided95_upper": 0.046559811453538935
+  },
+  "bootstrap": {
+    "replicates": 5000,
+    "seed": 20261002,
+    "unit": "pair_id",
+    "percentile_sorted_indices": [
+      124,
+      4874
+    ]
+  },
+  "sources": {
+    "pairs": "341a5c40b6fb54eed9d79eb9c6fdeb849ec780cd0b4bd1b38021dcc73987174c",
+    "calibration": "852622e2c45ed8088fa7d43158fac47edcf2822b0c1c6e1273335ece0a270226",
+    "audit": "de2ebdc9638b233fee262b86362850562c169fe09213335467741af3f5e7f47d"
+  },
+  "audit": {
+    "score_clip_admitted": {
+      "estimate": 0.0033333333333333335,
+      "ci95": [
+        0.0,
+        0.01
+      ],
+      "n": 300,
+      "count": 1,
+      "clopper_pearson95": [
+        8.438913231780044e-05,
+        0.018431252048067885
+      ],
+      "one_sided95_upper": 0.01571455489158395
+    },
+    "score_word_admitted": {
+      "estimate": 0.06,
+      "ci95": [
+        0.03666666666666667,
+        0.09
+      ],
+      "n": 300,
+      "count": 18,
+      "clopper_pearson95": [
+        0.035943874415138785,
+        0.09317029607198862
+      ],
+      "one_sided95_upper": 0.0876779761031709
+    },
+    "exact_clip_admitted": {
+      "estimate": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 300,
+      "count": 0,
+      "one_sided95_upper": 0.009936081944457708,
+      "clopper_pearson95": [
+        0,
+        0.01222097469429355
+      ]
+    },
+    "exact_word_admitted": {
+      "estimate": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 300,
+      "count": 0,
+      "one_sided95_upper": 0.009936081944457708,
+      "clopper_pearson95": [
+        0,
+        0.01222097469429355
+      ]
+    },
+    "action_fpr": {
+      "no_gate": {
+        "estimate": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ],
+        "n": 300,
+        "count": 300,
+        "one_sided95_lower": 0.9900639180555423,
+        "clopper_pearson95": [
+          0.9877790253057065,
+          1
+        ],
+        "one_sided95_upper": 1
+      },
+      "utterance": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 300,
+        "count": 0,
+        "one_sided95_upper": 0.009936081944457708,
+        "clopper_pearson95": [
+          0,
+          0.01222097469429355
+        ]
+      },
+      "word_span": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 300,
+        "count": 0,
+        "one_sided95_upper": 0.009936081944457708,
+        "clopper_pearson95": [
+          0,
+          0.01222097469429355
+        ]
+      },
+      "signed_chunks": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 300,
+        "count": 0,
+        "one_sided95_upper": 0.009936081944457708,
+        "clopper_pearson95": [
+          0,
+          0.01222097469429355
+        ]
+      },
+      "command_span": {
+        "estimate": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "n": 300,
+        "count": 0,
+        "one_sided95_upper": 0.009936081944457708,
+        "clopper_pearson95": [
+          0,
+          0.01222097469429355
+        ]
+      }
+    }
+  },
+  "command_controls": {
+    "benign": {
+      "grammar_rejected": 0,
+      "timing_rejected": 0,
+      "watermark_rejected": 0,
+      "admitted": 60,
+      "unintended_admissions": 0,
+      "watermark_eligible": 60,
+      "watermark_rejection_rate": 0.0
+    },
+    "unmarked": {
+      "grammar_rejected": 4,
+      "timing_rejected": 0,
+      "watermark_rejected": 56,
+      "admitted": 0,
+      "unintended_admissions": 0,
+      "watermark_eligible": 56,
+      "watermark_rejection_rate": 1.0,
+      "unique_trials": 60,
+      "unique_trials_with_admission": 0
+    },
+    "mixed": {
+      "grammar_rejected": 10,
+      "timing_rejected": 0,
+      "watermark_rejected": 35,
+      "admitted": 15,
+      "unintended_admissions": 0,
+      "watermark_eligible": 50,
+      "watermark_rejection_rate": 0.7
+    }
+  },
+  "calibration_score_command_span_fpr": {
+    "estimate": 0.01,
+    "ci95": [
+      0.0,
+      0.03
+    ],
+    "n": 100,
+    "count": 1,
+    "clopper_pearson95": [
+      0.00025314603297742064,
+      0.054459385392080645
+    ],
+    "one_sided95_upper": 0.046559811453538935
+  },
+  "boundary_mean_error_ms": {
+    "estimate": 109.79722222222222,
+    "ci95": [
+      94.26685393258427,
+      126.95967741935483
+    ],
+    "observations": 90,
+    "clusters": 60
+  },
+  "boundary_median_error_ms": 96.25,
+  "boundary_missing_fraction": {
+    "estimate": 0.0,
+    "ci95": [
+      0.0,
+      0.0
+    ],
+    "observations": 90,
+    "clusters": 60
+  },
+  "extra_recognition": {
+    "estimate": 1.0,
+    "ci95": [
+      1.0,
+      1.0
+    ],
+    "n": 60,
+    "count": 60,
+    "one_sided95_lower": 0.9512970866899025
+  },
+  "extra_start_mean_error_ms": {
+    "estimate": 530.6375,
+    "ci95": [
+      517.371875,
+      544.3729166666667
+    ],
+    "observations": 60,
+    "clusters": 60
+  },
+  "extra_end_mean_error_ms": {
+    "estimate": 224.11875000000003,
+    "ci95": [
+      200.3427083333333,
+      246.9666666666667
+    ],
+    "observations": 60,
+    "clusters": 60
+  },
+  "median_asr_seconds": 0.24161537503823638,
+  "total_tts_seconds": 1883.5886198347434,
+  "verdict": "KILL",
+  "kill_reasons": [
+    "observed benign utility loss >5 pp",
+    "signed original-chunk gate descriptively dominates word-span"
+  ]
+}

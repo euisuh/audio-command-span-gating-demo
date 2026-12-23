@@ -66,3 +66,20 @@ Null result: no evidence this frozen word-span policy provides the target improv
 Valid CPU feasibility was recorded in FEASIBILITY.md (not in the public repo). Run full 100 calibration, 300 audit and 60 pairs if estimated runtime stays within two-hour probe cap and cache <4 GB. If runtime estimate exceeds cap, run calibration plus first five pairs in frozen shuffled order as labeled smoke; audit only if feasible. Do not derive full verdict from smoke. On corrupt synthesis, model failure or resource breach, retain partial records, stop, report REVISE. No retries using outcomes. Technical implementation fixes are permitted with dated deviations, unchanged protocol and unchanged data/thresholds, rerunning only invalid computations.
 
 Deliver (RESULT.md, STATUS.md and HANDOFF.md were left out of the public repo, noted 2026-12-22; this repo ships NOVELTY.md, results/ and README.md) NOVELTY.md <=400 words, RESULT.md <=500 words, STATUS.md, HANDOFF.md with Status | Files | Next | Blocked, raw JSON/JSONL, reproducible commands. Report only executed allocation. No thresholds changed after outcomes.
+
+
+### Live command controls
+
+Version 4 keeps the historical pair and transform arms for comparison and measures
+the live grammar separately. Each pair contributes a command-only marked benign
+segment, a complete unmarked command, and a mixed-watermark control made of
+a marked “please” followed by unmarked command words. The transform benchmark
+applies each transform to all three controls. Outcomes are mutually exclusive: grammar rejection (including a
+different recognized action), timing rejection, watermark rejection, and
+admission. The watermark rejection denominator is the sum of watermark
+rejections and admissions. A zero denominator yields a null rate.
+
+The fixed waveform message tests detector evidence. Authenticated signed-packet
+decisions require an enrolled signing key and a verifier-issued single-use
+session identifier. Fresh pilot runs use that flow. Historical evidence
+continues to describe the archived run.

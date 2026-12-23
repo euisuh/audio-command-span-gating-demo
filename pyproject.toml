@@ -22,11 +22,11 @@ full = [
   "onnxruntime>=1.20",
   "scipy>=1.12",
   "soundfile>=0.13",
-  "torch>=2.6",
+  "torch>=2.6,<2.16",  # AudioSeal 0.2.0 imports torch.jit.script, removed in 2.16.
 ]
 
 [project.scripts]
-span-gate = "span_gate:main"
+span-gate = "span_gate.cli:main"
 
 [tool.hatch.build.targets.sdist]
 only-include = [
@@ -35,6 +35,7 @@ only-include = [
   "README.md",
   "allocation.json",
   "allocation.py",
+  "compare_benign.py",
   "attack.py",
   "docs",
   "fetch_kokoro.sh",
@@ -45,6 +46,7 @@ only-include = [
   "results",
   "runtime.py",
   "span_gate.py",
+  "span_gate",
   "summarize.py",
   "test_gates.py",
   "requirements-light.txt",
@@ -52,15 +54,10 @@ only-include = [
 ]
 
 [tool.hatch.build.targets.wheel]
-only-include = [
-  "allocation.json",
-  "gates.py",
-  "model_weights.py",
-  "pilot.py",
-  "results/pairs.jsonl",
-  "results/per-word/pairs.jsonl",
-  "results/per-word/thresholds.json",
-  "results/thresholds.json",
-  "runtime.py",
-  "span_gate.py",
-]
+packages = ["span_gate"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"allocation.json" = "span_gate/allocation.json"
+"results/pairs.jsonl" = "span_gate/results/pairs.jsonl"
+"results/thresholds.json" = "span_gate/results/thresholds.json"
+"results/v4/thresholds.json" = "span_gate/results/v4/thresholds.json"
