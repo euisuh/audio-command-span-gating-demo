@@ -22,7 +22,7 @@ full = [
   "onnxruntime>=1.20",
   "scipy>=1.12",
   "soundfile>=0.13",
-  "torch>=2.6",
+  "torch>=2.6,<2.16",  # AudioSeal 0.2.0 imports torch.jit.script, removed in 2.16.
 ]
 
 [project.scripts]
