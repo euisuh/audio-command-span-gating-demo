@@ -60,3 +60,4 @@ packages = ["span_gate"]
 "allocation.json" = "span_gate/allocation.json"
 "results/pairs.jsonl" = "span_gate/results/pairs.jsonl"
 "results/thresholds.json" = "span_gate/results/thresholds.json"
+"results/v4/thresholds.json" = "span_gate/results/v4/thresholds.json"

@@ -131,14 +131,16 @@ def test_summarize_v2_requires_word_evidence(results, monkeypatch):
         run_summarize(results, monkeypatch)
 
 
-def test_attack_v2_requires_hashes_and_inference(results):
+@pytest.mark.parametrize("use_previous_allocation", [False, True])
+def test_attack_v2_requires_hashes_and_inference(results, use_previous_allocation):
     path = results / "attack-complete.json"
     run = {**json.loads(path.read_text()), "gate_version": 2}
     path.write_text(json.dumps(run))
     with pytest.raises(SystemExit, match="lacks thresholds_sha256"):
         attack.summarize(results)
     run["thresholds_sha256"] = summarize.sha(results / "thresholds.json")
-    run["allocation_sha256"] = summarize.sha(ROOT / "allocation.json")
+    run["allocation_sha256"] = ("99eb423d3043ceb7dfae8ae30fe889bff7a2d3af9811a7704498ec2f7f68eb20"
+                                if use_previous_allocation else summarize.sha(ROOT / "allocation.json"))
     path.write_text(json.dumps(run))
     with pytest.raises(SystemExit, match="missing per-word inference"):
         attack.summarize(results)

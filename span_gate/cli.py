@@ -95,8 +95,13 @@ def main():
     def replay_file(name):
         return args.replay_dir / name if args.replay_dir is not None else resource(f"results/{name}")
 
+    threshold_file = args.thresholds
+    if threshold_file is None and not args.replay and args.replay_dir is None:
+        calibrated = resource("results/v4/thresholds.json")
+        if calibrated.is_file():
+            threshold_file = calibrated
     try:
-        thresholds = json.loads((args.thresholds or replay_file("thresholds.json")).read_text())
+        thresholds = json.loads((threshold_file or replay_file("thresholds.json")).read_text())
         validate_thresholds(thresholds)
     except (OSError, ValueError) as exc:
         ap.error(str(exc))

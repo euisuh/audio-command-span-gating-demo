@@ -191,7 +191,8 @@ def main():
     specs = {spec["id"]: spec for spec in plan["pairs"]}
     for r in rows:
         spec = specs[r["id"]]
-        if controls and any(r[field] != spec[field] for field in ("extra_text", "unmarked_voice", "unmarked_speed")):
+        if controls and any(r.get(field, spec[field]) != spec[field]
+                            for field in ("extra_text", "unmarked_voice", "unmarked_speed")):
             raise SystemExit(f"{r['id']}: unmarked control disagrees with allocation.json")
         for cond in ("benign", "mixed"):
             label = f"{r['id']} {cond}"

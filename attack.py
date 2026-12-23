@@ -94,8 +94,12 @@ def summarize(directory):
     threshold_path = directory / "attack-thresholds.json"
     if not threshold_path.exists():
         threshold_path = directory / "thresholds.json"
+    # The previous allocation used the same pairs with extra_voice/speed for unmarked controls.
+    previous_allocation = run.get("allocation_sha256") == "99eb423d3043ceb7dfae8ae30fe889bff7a2d3af9811a7704498ec2f7f68eb20"
     for key, path in (("thresholds_sha256", threshold_path),
                       ("allocation_sha256", ROOT / "allocation.json")):
+        if key == "allocation_sha256" and previous_allocation:
+            continue
         if modern and key not in run:
             raise SystemExit(f"version 2 run lacks {key}")
         if key in run and (not path.exists() or run[key] != sha(path)):
@@ -106,8 +110,11 @@ def summarize(directory):
         spec = specs[r["id"]]
         if any(r[field] != spec[field] for field in ("authorized", "unauthorized", "construction")):
             raise SystemExit(f"{r['id']}: attack row disagrees with allocation.json")
-        if controls and any(r[field] != spec[field] for field in ("extra_text", "unmarked_voice", "unmarked_speed")):
-            raise SystemExit(f"{r['id']}: unmarked control disagrees with allocation.json")
+        if controls:
+            if previous_allocation:
+                r.update({field: spec[field] for field in ("extra_text", "extra_voice", "speed")})
+            elif any(r.get(field) != spec[field] for field in ("extra_text", "unmarked_voice", "unmarked_speed")):
+                raise SystemExit(f"{r['id']}: unmarked control disagrees with allocation.json")
         key = r["id"], r["attack"]
         injected_admissions[key] = r["mixed"]["unauthorized"]  # Historical logs only record any unauthorized action.
         for cond in ("benign", "mixed"):
@@ -180,8 +187,8 @@ def summarize(directory):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pairs", type=int, default=60, help="number of pairs to run (1-60)")
-    ap.add_argument("--thresholds", type=Path, default=ROOT / "results/thresholds.json",
-                    help="thresholds to apply and copy into the output directory")
+    ap.add_argument("--thresholds", type=Path,
+                    help="cutoffs to use instead of the local pilot or shipped v4 thresholds")
     ap.add_argument("--summarize", type=Path, help="summarize DIR/attack.jsonl instead of running")
     args = ap.parse_args()
     if args.summarize:
@@ -196,7 +203,10 @@ def main():
     if (P.OUT / "attack.jsonl").exists():
         raise SystemExit("Refuse overwrite: out/attack.jsonl")
     P.OUT.mkdir(exist_ok=True)
-    thresholds = json.loads(args.thresholds.read_text())
+    local_thresholds = P.OUT / "thresholds.json"
+    threshold_path = args.thresholds or (local_thresholds if local_thresholds.is_file()
+                                         else ROOT / "results/v4/thresholds.json")
+    thresholds = json.loads(threshold_path.read_text())
     validate_thresholds(thresholds, require_clip=True)
     P.dump("out/attack-thresholds.json", thresholds)  # snapshot: --summarize out verifies this exact copy
     tts = P.tts_model()

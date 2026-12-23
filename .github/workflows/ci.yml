@@ -58,8 +58,6 @@ jobs:
                   return len(a) == len(b) and all(map(same, a, b))
               return a == b
           for directory in (Path("results"), Path("results/v4")):
-              if not directory.is_dir():
-                  continue
               summaries = [directory / name for name in ("summary.json", "attack-summary.json")]
               committed = [json.loads(path.read_text()) for path in summaries]
               subprocess.run([sys.executable, "summarize.py", "--dir", str(directory)], check=True)
@@ -89,7 +87,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          changed=$(git diff --name-only HEAD^1 HEAD -- span_gate/runtime.py span_gate/pilot.py span_gate/model_weights.py span_gate/cli.py span_gate/gates.py pyproject.toml uv.lock .github/workflows/ci.yml .github/requirements-ci.txt fetch_kokoro.sh)
+          changed=$(git diff --name-only HEAD^1 HEAD -- span_gate/runtime.py span_gate/pilot.py span_gate/model_weights.py span_gate/cli.py span_gate/gates.py allocation.json results/v4/thresholds.json pyproject.toml uv.lock .github/workflows/ci.yml .github/requirements-ci.txt fetch_kokoro.sh)
           if [[ "$EVENT" != pull_request || -n "$changed" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
@@ -132,7 +130,7 @@ jobs:
           assert words and any(w["score"] is not None for w in words)
           assert all(set(w) == ({"word", "start", "end", "score", "message_ok", "admitted"}
                                 | ({"eligible"} if w["admitted"] is not None else set())) for w in words)
-          assert evidence["threshold_source"] in {"command_span", "span_fallback"}
+          assert evidence["threshold_source"] == "command_span"
           assert all((w["admitted"] is None or type(w["admitted"]) is bool)
                      and (w["message_ok"] is None or type(w["message_ok"]) is bool) for w in words)
           assert evidence["allowed"] is True and len(evidence["actions"]) == 1

@@ -24,7 +24,7 @@ import json
 from pathlib import Path
 from span_gate import evaluate, infer_clip
 
-thresholds = json.loads(Path("results/thresholds.json").read_text())
+thresholds = json.loads(Path("results/v4/thresholds.json").read_text())
 verdict = evaluate(infer_clip("clip.wav"), thresholds, required_action="MUSIC_STOP")
 if verdict["allowed"]:
     print(verdict["actions"])
@@ -38,7 +38,7 @@ Open [the evidence explorer](docs/explorer.html) in a browser and load the outpu
 
 ## Command-only comparison and channel robustness
 
-Run `python compare_benign.py` after the full setup. The benchmark crosses 10 commands, two voices and three speeds, for 60 distinct synthesis configurations. Both decode rules use the same marked audio, ASR words and affirmative grammar. The default uses the shipped localization threshold for both rules. Pass `--thresholds out/thresholds.json` to use a fresh pilot calibration.
+Run `python compare_benign.py` after the full setup. The benchmark crosses 10 commands, two voices and three speeds, for 60 distinct synthesis configurations. Both decode rules use the same marked audio, ASR words and affirmative grammar. The default uses the shipped v4 calibration for both rules. Pass `--thresholds out/thresholds.json` to use a fresh pilot calibration.
 
 The earlier arm64 macOS run completed 15/60 per-word trials and 60/60 command-span trials. Those trials contain 18 distinct command, voice and speed configurations, with completion of 4/18 and 18/18, respectively. The raw results cover benign completion on that earlier allocation. [Paired results](results/benign-comparison.json)
 
@@ -46,7 +46,13 @@ With FFmpeg installed, run `python compare_benign.py --codecs > codec-comparison
 
 Run `python compare_benign.py --room-ir room.wav > room-comparison.json` to compare the same clean and reverberant synthetic trials. Supply a mono 16 kHz WAV of up to two seconds. The benchmark normalizes the impulse response to unit energy, preserves the convolution tail and scales down output peaks above full scale. It records the response file's SHA-256 and reports completion and unmarked admission counts for both conditions. This is an offline simulation.
 
-Run `python pilot.py` and `python summarize.py` to measure the live gate. Fresh runs calibrate the command-span cutoff on 100 unmarked command-only clips and audit it on 300 nulls with disjoint voices. The bundled thresholds predate that calibration, so the live gate falls back to the bundled span cutoff. The pilot and FFmpeg/noise benchmark report separate command-only controls: a marked command segment, a complete unmarked command, and a marked “please” followed by unmarked command words. The summaries count grammar, timing and watermark rejections, intended admissions and unintended admissions. Unmarked controls cover 60 distinct command, voice and speed combinations. The summaries report the number of distinct configurations that admitted any action. Only clips that recognize the intended action and pass timing enter the watermark rejection denominator. The published historical tables use the original benchmark grammar.
+Run `python pilot.py` and `python summarize.py` to measure the live gate. Fresh runs calibrate the command-span cutoff on 100 unmarked command-only clips and audit it on 300 nulls with disjoint voices. The live gate defaults to the bundled v4 calibration. The pilot and FFmpeg/noise benchmark report separate command-only controls: a marked command segment, a complete unmarked command, and a marked “please” followed by unmarked command words. The summaries count grammar, timing and watermark rejections, intended admissions and unintended admissions. Unmarked controls cover 60 distinct command, voice and speed combinations. The summaries report the number of distinct configurations that admitted any action. Only clips that recognize the intended action and pass timing enter the watermark rejection denominator. The historical tables use the original benchmark grammar. [V4 protocol and reproduction](results/v4/README.md)
+
+The calibrated cutoff was `0.0003451654`, with 0/300 command-span admissions in the held-out unmarked audit (95% interval 0–1.2%). [V4 audit and calibration](results/v4/summary.json)
+
+In the codec/noise experiment, the clean controls yielded 60/60 marked completions, 0/60 fully unmarked admissions and 15/60 admissions when only the polite prefix was marked. MP3 preserved 60/60 marked completions and raised admissions in the marked-prefix control to 36/60. Opus yielded 37/60 marked completions and 0/60 marked-prefix admissions. [V4 per-transform results](results/v4/attack-table.md)
+
+Replay a measured command control without models using `span-gate --replay P022 --replay-dir results/v4 --condition command-benign --json`. Use `command-mixed` or `command-unmarked` to inspect the other controls.
 
 
 ## What the historical experiment shows
@@ -204,7 +210,7 @@ python3.14 -m venv .venv
 Reduced run, 5 pairs, reusing the shipped thresholds (about 1 minute after downloads; AudioSeal and Whisper tiny weights download on first use into `cache/`):
 
 ```sh
-.venv/bin/python pilot.py --pairs 5 --thresholds results/thresholds.json
+.venv/bin/python pilot.py --pairs 5 --thresholds results/v4/thresholds.json
 .venv/bin/python summarize.py
 ```
 
@@ -223,7 +229,7 @@ Reduced runs report `"verdict": "REVISE"`. The GO/KILL rule applies to the full 
 
 - `pilot.py` runs calibration, audit and pair evaluation; `runtime.py` holds model loading and CPU settings; `allocation.py` / `allocation.json` define every text, voice, speed and pair (seed 20261002); `summarize.py` computes the table and bootstrap intervals (5,000 resamples over pairs).
 - `attack.py` runs the removal-attack arm and, with `--summarize DIR`, writes `DIR/attack-summary.json`.
-- `results/` holds raw per-clip outputs and the summary of the one full run, plus the removal-attack outputs (`attack*.json*`, `attack-table.md`).
+- `results/` holds the historical run. `results/v4/` holds the command-span calibration, audit, pair evidence and codec/noise results.
 - `docs/PROTOCOL.md` and `docs/NOVELTY.md` are the original preregistration and novelty text. They mention file names of the original project (`freeze.json`, `sources/`) that are not in this repo.
 
 AudioSeal and Whisper load verified copies from private temporary directories. The shared download cache supplies the requested files, and adjacent cache configuration is excluded.
@@ -234,7 +240,7 @@ espeak-ng, used by Kokoro for phonemes, crashed here when the venv sat under a v
 
 ## CI
 
-GitHub Actions runs Ruff, byte compilation, ShellCheck and `pytest test_gates.py`. It re-derives `results/summary.json`, regenerates `allocation.json`, `results/attack-table.md` and `docs/figure.svg`, and checks them against the committed outputs. CI pins actions by commit and verifies dependency hashes using the lockfile and CI tooling requirements. The Linux smoke job runs on schedule, manual dispatch and pull requests that touch model execution. It installs the locked full dependencies on Python 3.12 and requires exactly one live P022 `MUSIC_STOP` action. Model-free tests exercise both admission and rejection with stubbed ASR and detector output. Its first verified Linux run is pending.
+GitHub Actions runs Ruff, byte compilation, ShellCheck and `pytest test_gates.py`. It re-derives the historical and v4 summaries, regenerates `allocation.json`, `results/attack-table.md` and `docs/figure.svg`, and checks them against the committed outputs. CI pins actions by commit and verifies dependency hashes using the lockfile and CI tooling requirements. The Linux smoke job runs on schedule, manual dispatch and pull requests that touch model execution. It installs the locked full dependencies on Python 3.12 and requires exactly one live P022 `MUSIC_STOP` action. Model-free tests exercise both admission and rejection with stubbed ASR and detector output. The v4 evidence was generated and smoke-tested on arm64 macOS.
 
 ## Citing
 

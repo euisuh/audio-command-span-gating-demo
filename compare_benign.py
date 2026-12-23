@@ -9,7 +9,7 @@ from scipy.signal import fftconvolve
 
 import gates
 import pilot
-from span_gate import evaluate
+from span_gate import evaluate, resource
 
 
 def configurations():
@@ -73,7 +73,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--codecs", action="store_true", help="include MP3/Opus and unmarked controls")
     parser.add_argument("--room-ir", type=Path, help="include convolution with a mono 16 kHz room response WAV")
-    parser.add_argument("--thresholds", type=Path, default=Path(__file__).with_name("results") / "thresholds.json")
+    parser.add_argument("--thresholds", type=Path, default=resource("results/v4/thresholds.json"))
     args = parser.parse_args()
     thresholds = json.loads(args.thresholds.read_text())
     names = ("none", "mp3_64k", "opus_16k") if args.codecs else ("none",)
