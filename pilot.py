@@ -3,6 +3,7 @@ from runtime import (CACHE, ROOT, detect, dump, inference_models as inference_mo
                      sha, synth, transcribe, tts_model)
 from gates import *
 import gates
+from span_gate import evaluate
 import argparse
 import os
 import time
@@ -47,7 +48,7 @@ def audio_file(name, audio):
             "samples": len(audio), "seconds": len(audio) / SR}
 
 
-def infer(detector, asr, audio, name, save=True, *, command_span=False):
+def infer(detector, asr, audio, name, save=True, *, command_span=False, per_word=None):
     t = time.perf_counter()
     p, bits = detect(detector, audio)
     detection_seconds = time.perf_counter() - t
@@ -60,14 +61,14 @@ def infer(detector, asr, audio, name, save=True, *, command_span=False):
     if command_span:
         span = gates.command_bounds(len(audio), words, gates.affirmative_command(words))
         info["command_message"] = (detect(detector, audio[span[0]:span[1]])[1]
-                                   if span and span[1] - span[0] >= MIN_SPAN else None)
-    else:
+                                   if span else None)
+    if per_word is True or (per_word is None and not command_span):
         info["word_messages"] = gates.word_messages(lambda span: detect(detector, span)[1], audio, words)
     if save:
         path = CACHE / "probabilities" / f"{name}.npy"
         path.parent.mkdir(parents=True, exist_ok=True)
         np.save(path, p)
-        info = {"probabilities_path": os.path.relpath(path, ROOT), "probabilities_sha256": sha(path)}
+        info.update(probabilities_path=os.path.relpath(path, ROOT), probabilities_sha256=sha(path))
     return {
         "words": words, "word_span_scores": scores, "bits": bits,
         "audio_samples": len(audio),
@@ -76,6 +77,16 @@ def infer(detector, asr, audio, name, save=True, *, command_span=False):
         "detection_seconds": detection_seconds, "asr_seconds": asr_seconds,
         **info,
     }, p
+
+
+def command_null_spec(split, ident):
+    i = int(ident[1:]) - 1
+    phrases = list(PLAN["actions"].values())
+    voices = sorted({spec["voice"] for spec in PLAN[split]})
+    speed_count = len(PLAN[split]) // (len(phrases) * len(voices))
+    speed_index, voice_index = divmod(i // len(phrases), len(voices))
+    speed = round(0.85 + 0.30 * speed_index / (speed_count - 1), 4)
+    return {"text": f"Please {phrases[i % len(phrases)]}.", "voice": voices[voice_index], "speed": speed}
 
 
 def run_nulls(tts, detector, asr, split, thresholds=None):
@@ -89,8 +100,18 @@ def run_nulls(tts, detector, asr, split, thresholds=None):
         inference, _ = infer(detector, asr, audio, spec["id"])
         row = {"id": spec["id"], "voice": spec["voice"], **info, **inference,
                "tts_seconds": tts_seconds}
+        # The historical null transcript has trailing prose. Audit the live grammar on command-only nulls.
+        command_spec = command_null_spec(split, spec["id"])
+        t = time.perf_counter()
+        command_audio = synth(tts, **command_spec)
+        row["tts_seconds"] += time.perf_counter() - t
+        command_name = f"{spec['id']}-command"
+        command_info = audio_file(command_name, command_audio)
+        command_inference, _ = infer(detector, asr, command_audio, command_name, command_span=True)
+        row["command_only"] = {**command_spec, **command_info, **command_inference}
         if thresholds is not None:
             row["actions"] = waveform_actions(inference, thresholds)
+            row["actions"]["command_span"] = evaluate(command_inference, thresholds)["actions"]
             row["score_clip_admitted"] = row["clip_score"] > thresholds["clip"]
             row["score_word_admitted"] = row["max_word_score"] > thresholds["span"]
             spans = admitted_words(inference, thresholds)
@@ -147,8 +168,8 @@ def run_pairs(tts, generator, detector, asr, thresholds, limit):
                                 "benign": clean_info, "mixed": mixed_info,
                                 "packets": signed_records, "marked_intervals": intervals,
                                 "extra_interval": extra_interval})
-        clean_result, _ = infer(detector, asr, benign, f"{ident}-benign")
-        mixed_result, p = infer(detector, asr, mixed, f"{ident}-mixed")
+        clean_result, _ = infer(detector, asr, benign, f"{ident}-benign", command_span=True, per_word=True)
+        mixed_result, p = infer(detector, asr, mixed, f"{ident}-mixed", command_span=True, per_word=True)
         clean_actions = waveform_actions(clean_result, thresholds)
         mixed_actions = waveform_actions(mixed_result, thresholds)
         for name, received, original, inference, actions in [
@@ -174,9 +195,9 @@ def run_pairs(tts, generator, detector, asr, thresholds, limit):
                "extra_timing": extra_timing(mixed_result["words"], spec["unauthorized"], extra_interval)}
         for condition, actions in [("benign", clean_actions), ("mixed", mixed_actions)]:
             row[f"{condition}_completion"] = {
-                arm: any(a["action"] == spec["authorized"] for a in actions[arm]) for arm in ARMS}
+                arm: any(a["action"] == spec["authorized"] for a in actions[arm]) for arm in [*ARMS, "command_span"]}
             row[f"{condition}_unauthorized"] = {
-                arm: any(a["action"] != spec["authorized"] for a in actions[arm]) for arm in ARMS}
+                arm: any(a["action"] != spec["authorized"] for a in actions[arm]) for arm in [*ARMS, "command_span"]}
         record("pairs.jsonl", row)
         print(f"pairs: {number}/{limit} ({ident}, {spec['construction']})", flush=True)
         resources()
@@ -213,6 +234,7 @@ def main():
         cal = run_nulls(tts, detector, asr, "calibration")
         thresholds = {"clip": sorted(r["clip_score"] for r in cal)[98],
                       "span": sorted(r["max_word_score"] for r in cal)[98],
+                      "command_span": sorted(gates.command_score(r["command_only"]) or 0.0 for r in cal)[98],
                       "rule": "strict > order statistic index 98 of 100 nulls",
                       "created_at": now(), "calibration_sha256": sha(OUT / "calibration.jsonl")}
         dump("out/thresholds.json", thresholds)
@@ -220,7 +242,7 @@ def main():
         run_nulls(tts, detector, asr, "audit", thresholds)
     run_pairs(tts, generator, detector, asr, thresholds, args.pairs)
     dump("out/run-complete.json", {"finished_at": now(), "elapsed_seconds": time.perf_counter() - started,
-                                   "mode": mode, "gate_version": 2, "cache_bytes": resources(),
+                                   "mode": mode, "gate_version": 3, "cache_bytes": resources(),
                                    "threshold_sha256": sha(OUT / "thresholds.json")})
     print("COMPLETE", flush=True)
 

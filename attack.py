@@ -86,7 +86,9 @@ def summarize(directory):
     if ids != specs.keys() or any(r["attack"] not in ATTACKS for r in rows):
         raise SystemExit("attack.jsonl does not match allocation.json ids or attack names")
     from gates import waveform_actions
-    modern = run.get("gate_version") == 2 or any(
+    command_span = run.get("gate_version") == 3
+    gate_names = [*GATES, "command_span"] if command_span else GATES
+    modern = run.get("gate_version") in (2, 3) or any(
         "word_messages" in r[cond].get("inference", {}) for r in rows for cond in ("benign", "mixed"))
     threshold_path = directory / "attack-thresholds.json"
     if not threshold_path.exists():
@@ -113,13 +115,15 @@ def summarize(directory):
                 raise SystemExit(f"{label}: missing per-word inference in version 2")
             if inference is None:
                 continue
+            if command_span and "command_message" not in inference:
+                raise SystemExit(f"{label}: missing command_message in version 3")
             if any(data[field] != inference[field] for field in ("exact_message", "clip_score")):
                 raise SystemExit(f"{label}: inference disagrees with stored clip evidence")
             acts = waveform_actions(inference, thresholds, legacy="word_messages" not in inference)
             if cond == "mixed":
                 injected_admissions[key] = {
-                    g: any(a["action"] == spec["unauthorized"] for a in acts[g]) for g in GATES}
-            for g in GATES:
+                    g: any(a["action"] == spec["unauthorized"] for a in acts[g]) for g in gate_names}
+            for g in gate_names:
                 completion = any(a["action"] == spec["authorized"] for a in acts[g])
                 unauthorized = any(a["action"] != spec["authorized"] for a in acts[g])
                 if data["completion"][g] != completion or data["unauthorized"][g] != unauthorized:
@@ -135,7 +139,7 @@ def summarize(directory):
         snrs = [r["benign"]["snr_db_vs_input"] for r in sub]
         snr = None if attack == "none" or any(x is None for x in snrs) else statistics.median(snrs)
         out[attack] = {"n": len(sub), "benign_exact_message": exact, "benign_median_snr_db": snr, "gates": {}}
-        for g in GATES:
+        for g in gate_names:
             u = binomial([r["mixed"]["unauthorized"][g] for r in sub])
             c = binomial([r["benign"]["completion"][g] for r in sub])
             # Detection rate = mixed clips where the gate blocked the unmarked command.
@@ -171,6 +175,8 @@ def main():
         raise SystemExit("--pairs must be 1-60")
     import pilot as P  # torch, AudioSeal, Kokoro, faster-whisper
     from gates import waveform_actions
+
+    gate_names = [*GATES, "command_span"]
     if (P.OUT / "attack.jsonl").exists():
         raise SystemExit("Refuse overwrite: out/attack.jsonl")
     P.OUT.mkdir(exist_ok=True)
@@ -195,24 +201,25 @@ def main():
                    "authorized": spec["authorized"], "unauthorized": spec["unauthorized"]}
             for condition, audio in (("benign", benign), ("mixed", mixed)):
                 attacked = fn(audio, rng)
-                inference, _ = P.infer(detector, asr, attacked, f"attack-{ident}-{attack}-{condition}", save=False)
+                inference, _ = P.infer(detector, asr, attacked, f"attack-{ident}-{attack}-{condition}", save=False,
+                                       command_span=True, per_word=True)
                 actions = waveform_actions(inference, thresholds)
                 row[condition] = {
                     "exact_message": inference["exact_message"], "clip_score": inference["clip_score"],
                     "max_word_score": inference["max_word_score"],
                     "inference": {k: inference[k] for k in
                                   ("words", "word_span_scores", "word_messages", "audio_samples",
-                                   "exact_message", "clip_score")},
+                                   "exact_message", "clip_score", "command_message")},
                     "words": [w["word"] for w in inference["words"]],
-                    "completion": {g: any(a["action"] == spec["authorized"] for a in actions[g]) for g in GATES},
-                    "unauthorized": {g: any(a["action"] != spec["authorized"] for a in actions[g]) for g in GATES},
+                    "completion": {g: any(a["action"] == spec["authorized"] for a in actions[g]) for g in gate_names},
+                    "unauthorized": {g: any(a["action"] != spec["authorized"] for a in actions[g]) for g in gate_names},
                     "snr_db_vs_input": snr_db(audio, attacked),
                 }
             P.record("attack.jsonl", row)
         print(f"attack pairs: {number}/{args.pairs} ({ident})", flush=True)
     P.dump("out/attack-complete.json", {
         "finished_at": P.now(), "pairs": args.pairs, "elapsed_seconds": P.time.perf_counter() - started,
-        "attacks": list(ATTACKS), "gate_version": 2, "thresholds_sha256": sha(P.OUT / "attack-thresholds.json"),
+        "attacks": list(ATTACKS), "gate_version": 3, "thresholds_sha256": sha(P.OUT / "attack-thresholds.json"),
         "allocation_sha256": sha(ROOT / "allocation.json"),
         "ffmpeg": subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True).stdout.splitlines()[0]})
     print("COMPLETE", flush=True)

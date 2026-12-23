@@ -22,7 +22,7 @@
 <label>Gate JSON <input id="report" type="file" accept=".json,application/json"></label>
 <label>Matching audio file (optional) <input id="clip" type="file" accept="audio/*,.wav"></label>
 <p id="status" role="status"></p>
-<audio id="player" controls hidden></audio>
+<audio id="player" controls preload="metadata" hidden></audio>
 <canvas id="waveform" width="900" height="130" role="img" aria-label="Audio waveform and playback position" hidden></canvas>
 <p id="actions"></p>
 <table>
@@ -49,10 +49,12 @@ function numberOrNull(value) {
 
 function renderEvidence(data) {
   if (!Array.isArray(data.words) || !Array.isArray(data.actions)
-      || !data.words.every(w => w && typeof w.word === "string" && numberOrNull(w.start)
-          && numberOrNull(w.end) && numberOrNull(w.score) && typeof w.admitted === "boolean"
+      || data.words.length > 4096 || data.actions.length > 256
+      || !data.words.every(w => w && typeof w.word === "string" && w.word.length <= 128 && numberOrNull(w.start)
+          && numberOrNull(w.end) && numberOrNull(w.score) && [null, true, false].includes(w.admitted)
           && [null, true, false].includes(w.message_ok))
-      || !data.actions.every(a => a && typeof a.action === "string" && Array.isArray(a.word_indices)
+      || !data.actions.every(a => a && typeof a.action === "string" && a.action.length <= 64 && Array.isArray(a.word_indices)
+          && a.word_indices.length <= 32 && new Set(a.word_indices).size === a.word_indices.length
           && a.word_indices.every(i => Number.isInteger(i) && i >= 0 && i < data.words.length))) {
     throw new Error("Expected JSON evidence from span-gate --json.");
   }
@@ -72,7 +74,7 @@ function renderEvidence(data) {
     const time = w.start === null || w.end === null ? "—" : w.start.toFixed(2) + "–" + w.end.toFixed(2);
     for (const value of [time, w.score?.toFixed(4) ?? "—",
                          w.message_ok === null ? "—" : w.message_ok ? "Match" : "Mismatch",
-                         w.admitted ? "Admitted" : "Blocked"]) {
+                         w.admitted === null ? "Not evaluated" : w.admitted ? "Admitted" : "Blocked"]) {
       row.insertCell().textContent = value;
     }
     return {row, seek, start: w.start, end: w.end};
@@ -126,16 +128,37 @@ clip.onchange = async () => {
   peaks = [];
   canvas.hidden = true;
   if (player.src) URL.revokeObjectURL(player.src);
-  player.src = URL.createObjectURL(file);
+  const source = URL.createObjectURL(file);
+  const metadata = new Promise(resolve => {
+    const signal = new AbortController();
+    const done = () => {
+      clearTimeout(timer);
+      signal.abort();
+      resolve(player.readyState >= 1 ? player.duration : NaN);
+    };
+    for (const event of ["loadedmetadata", "error"]) {
+      player.addEventListener(event, done, {signal: signal.signal});
+    }
+    const timer = setTimeout(done, 5000);
+  });
+  player.src = source;
   player.hidden = false;
   for (const {seek, start} of rows) seek.disabled = !Number.isFinite(start);
   status.textContent = "";
   try {
     if (file.size > 64 * 1024 * 1024) throw new Error("Waveform preview is limited to 64 MB.");
-    const decoder = new AudioContext();
+    const duration = await metadata;
+    if (player.src !== source) return;
+    if (!Number.isFinite(duration) || duration <= 0 || duration > 120) {
+      throw new Error("Waveform preview requires audio up to 120 seconds.");
+    }
+    const decoder = new AudioContext({sampleRate: 16000});
     try {
       const buffer = await decoder.decodeAudioData(await file.arrayBuffer());
-      if (clip.files[0] !== file) return;
+      if (player.src !== source) return;
+      if (buffer.duration > 120 || buffer.numberOfChannels > 2) {
+        throw new Error("Waveform preview is limited to 120 seconds and two channels.");
+      }
       const samples = buffer.getChannelData(0);
       const width = canvas.width;
       peaks = Array.from({length: width}, (_, x) => {

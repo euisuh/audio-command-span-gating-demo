@@ -96,9 +96,11 @@ def models():
 
     torch.set_num_threads(2)
     torch.manual_seed(20261002)
-    generator_path = verified_weight("facebook/audioseal", AUDIOSEAL_REVISION, "generator_base.pth",
-                                     "7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748")
-    generator = AudioSeal.load_generator(str(generator_path), nbits=len(MESSAGE), device="cpu").eval()
+    with tempfile.TemporaryDirectory(dir=CACHE / "tmp", prefix="verified-") as private:
+        generator_path = verified_weight("facebook/audioseal", AUDIOSEAL_REVISION, "generator_base.pth",
+                                         "7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748",
+                                         directory=Path(private))
+        generator = AudioSeal.load_generator(str(generator_path), nbits=len(MESSAGE), device="cpu").eval()
     return generator, *inference_models()
 
 
@@ -108,19 +110,23 @@ def inference_models():
     from audioseal import AudioSeal
     from faster_whisper import WhisperModel
 
-    detector_path = verified_weight("facebook/audioseal", AUDIOSEAL_REVISION, "detector_base.pth",
-                                    "8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9")
     whisper_files = {
         "model.bin": "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1",
         "config.json": "a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8",
         "tokenizer.json": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
         "vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
     }
-    whisper_paths = {name: verified_weight("Systran/faster-whisper-tiny", WHISPER_REVISION, name, digest)
-                     for name, digest in whisper_files.items()}
-    detector = AudioSeal.load_detector(str(detector_path), nbits=len(MESSAGE), device="cpu").eval()
-    asr = WhisperModel(str(whisper_paths["model.bin"].parent), device="cpu", compute_type="int8",
-                       cpu_threads=2, num_workers=1, local_files_only=True)
+    with tempfile.TemporaryDirectory(dir=CACHE / "tmp", prefix="verified-") as private:
+        folder = Path(private)
+        detector_path = verified_weight("facebook/audioseal", AUDIOSEAL_REVISION, "detector_base.pth",
+                                        "8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9",
+                                        directory=folder)
+        detector = AudioSeal.load_detector(str(detector_path), nbits=len(MESSAGE), device="cpu").eval()
+        detector_path.unlink()
+        for name, digest in whisper_files.items():
+            verified_weight("Systran/faster-whisper-tiny", WHISPER_REVISION, name, digest, directory=folder)
+        asr = WhisperModel(str(folder), device="cpu", compute_type="int8",
+                           cpu_threads=2, num_workers=1, local_files_only=True)
     return detector, asr
 
 

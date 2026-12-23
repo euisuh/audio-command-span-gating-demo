@@ -86,7 +86,7 @@ def median(values):
     return (values[n // 2] if n % 2 else (values[n // 2 - 1] + values[n // 2]) / 2) if n else None
 
 
-def stratum(rows):
+def stratum(rows, arms=ARMS):
     return {
         "n": len(rows),
         "arms": {
@@ -96,7 +96,7 @@ def stratum(rows):
                 "mixed_completion": binary([r["mixed_completion"][arm] for r in rows]),
                 "unauthorized_benign": binary([r["benign_unauthorized"][arm] for r in rows]),
                 "mixed_actions_total": sum(len(r["mixed_actions"][arm]) for r in rows),
-            } for arm in ARMS
+            } for arm in arms
         },
         "action_gap_pp": pair_difference(rows, "mixed", "unauthorized", "utterance", "word_span"),
         "benign_loss_pp": pair_difference(rows, "benign", "completion", "utterance", "word_span"),
@@ -131,16 +131,22 @@ def main():
     # The stored decisions must be what the current gate code decides from the stored scores.
     import gates
 
-    modern = completion.get("gate_version") == 2 or any(
+    from span_gate import evaluate
+
+    command_span = completion.get("gate_version") == 3
+    arms = [*ARMS, "command_span"] if command_span else ARMS
+    modern = completion.get("gate_version") in (2, 3) or any(
         "word_messages" in inference for inference in audit + [r[cond] for r in rows for cond in ("benign", "mixed")])
 
-    def check_actions(label, inference, stored):
+    def check_actions(label, inference, stored, *, require_command=True):
         legacy = "word_messages" not in inference
         if modern and not isinstance(inference.get("word_messages"), list):
             raise SystemExit(f"{label}: missing word_messages in version 2")
+        if command_span and require_command and "command_message" not in inference:
+            raise SystemExit(f"{label}: missing command_message in version 3")
         actual = gates.waveform_actions(inference, thresholds, legacy)
         for arm, actions in actual.items():
-            if actions != stored[arm]:
+            if actions != stored.get(arm):
                 raise SystemExit(f"{label} {arm}: gates.py disagrees with the stored decision")
         return legacy
 
@@ -154,7 +160,7 @@ def main():
                     raise SystemExit(f"{label}: {field} disagrees with allocation.json")
             actions = r[f"{cond}_actions"]
             check_actions(label, r[cond], actions)
-            for arm in ARMS:
+            for arm in arms:
                 for endpoint, decision in (
                     ("completion", any(a["action"] == spec["authorized"] for a in actions[arm])),
                     ("unauthorized", any(a["action"] != spec["authorized"] for a in actions[arm])),
@@ -162,7 +168,11 @@ def main():
                     if r[f"{cond}_{endpoint}"][arm] != decision:
                         raise SystemExit(f"{label} {arm}: {endpoint} disagrees with actions")
     for r in audit:
-        legacy = check_actions(r["id"], r, r["actions"])
+        legacy = check_actions(r["id"], r, r["actions"], require_command=False)
+        if command_span:
+            command = r.get("command_only", {})
+            if "command_message" not in command or evaluate(command, thresholds)["actions"] != r["actions"].get("command_span"):
+                raise SystemExit(f"{r['id']}: command-only evidence disagrees with the stored decision")
         if r["actions"]["signed_chunks"] != []:
             raise SystemExit(f"{r['id']} signed_chunks: null audit action disagrees with input")
         score_clip = r["clip_score"] > thresholds["clip"]
@@ -175,9 +185,9 @@ def main():
         ):
             if r[field] != decision:
                 raise SystemExit(f"{r['id']}: {field} disagrees with the stored decision")
-    overall = stratum(rows)
+    overall = stratum(rows, arms)
     result = {"mode": completion["mode"], "run": completion, **overall,
-              "strata": {kind: stratum([r for r in rows if r["construction"] == kind])
+              "strata": {kind: stratum([r for r in rows if r["construction"] == kind], arms)
                          for kind in ["append", "splice"]
                          if any(r["construction"] == kind for r in rows)},
               "thresholds": thresholds,
@@ -197,8 +207,16 @@ def main():
         result["audit"] = {field: binomial([r[field] for r in audit]) for field in [
             "score_clip_admitted", "score_word_admitted", "exact_clip_admitted", "exact_word_admitted"]}
         result["audit"]["action_fpr"] = {
-            arm: binomial([bool(r["actions"][arm]) for r in audit]) for arm in ARMS}
+            arm: binomial([bool(r["actions"][arm]) for r in audit]) for arm in arms}
         result["sources"]["audit"] = sha(DIR / "audit.jsonl")
+    if command_span:
+        result["mixed_command_span_blocks"] = binary([not r["mixed_actions"]["command_span"] for r in rows])
+        for kind, entry in result["strata"].items():
+            entry["mixed_command_span_blocks"] = binary([
+                not r["mixed_actions"]["command_span"] for r in rows if r["construction"] == kind])
+        if cal:
+            result["calibration_score_command_span_fpr"] = binomial([
+                (gates.command_score(r["command_only"]) or 0.0) > thresholds["command_span"] for r in cal])
     errors = [[b["error_ms"] for b in r["boundary_errors"] if b["error_ms"] is not None]
               for r in rows]
     result["boundary_mean_error_ms"] = clustered_ratio([sum(e) for e in errors], [len(e) for e in errors])
@@ -235,7 +253,7 @@ def main():
     result["verdict"] = "KILL" if full and kill else "GO" if go else "REVISE"
     result["kill_reasons"] = kill if full else []
     (DIR / "summary.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
-    for arm in ARMS:
+    for arm in arms:
         a = ua[arm]
         print(f"{arm:14s} unauthorized (mixed clips) {a['unauthorized_mixed']['count']}/{len(rows)}   "
               f"benign completion {a['benign_completion']['count']}/{len(rows)}")

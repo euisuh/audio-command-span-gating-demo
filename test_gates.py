@@ -247,6 +247,19 @@ def test_replay_json_and_required_action(results):
         return rows
 
     rewrite(results / "pairs.jsonl", use_per_word_messages)
+    mixed = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    assert mixed.returncode == 3
+    assert json.loads(mixed.stdout)["reason"] == "action_not_recognized"
+
+    def affirmative(rows):
+        inference = rows[0]["mixed"]
+        inference["words"] = [{"word": word, "start": i / 5, "end": (i + 1) / 5}
+                              for i, word in enumerate(["stop", "music"])]
+        inference["word_span_scores"] = [1.0, 1.0]
+        inference["word_messages"] = [gates.MESSAGE, gates.MESSAGE]
+        return rows
+
+    rewrite(results / "pairs.jsonl", affirmative)
     modern = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True)
     evidence = json.loads(modern.stdout)
     actions = [a for a in evidence["actions"] if a["action"] == "MUSIC_STOP"]
@@ -329,10 +342,14 @@ def test_infer_clip_resamples_and_decodes_once_on_command_span(monkeypatch):
     assert inference["audio_samples"] == gates.SR
     evaluate = span_gate.evaluate
     thresholds = {"span": 0.5}
-    assert evaluate(inference, thresholds, required_action="MUSIC_STOP")["allowed"]
+    evidence = evaluate(inference, thresholds, required_action="MUSIC_STOP")
+    assert evidence["allowed"]
+    assert evidence["words"][0]["admitted"] is None
+    assert evidence["words"][0]["message_ok"] is None
+    assert not evaluate(inference, {"span": 0.5, "command_span": 1.0})["actions"]
     for invalid in ({"command_message": None}, {"word_span_scores": [1, 0, 1]}):
         assert not evaluate({**inference, **invalid}, thresholds, required_action="MUSIC_STOP")["allowed"]
-    for invalid_span in ({"start": 0.14}, {"end": 1.01}):
+    for invalid_span in ({"start": 0.14}, {"end": 1.03}):
         changed = [*words[:2], {**words[2], **invalid_span}]
         assert not evaluate({**inference, "words": changed}, thresholds, required_action="MUSIC_STOP")["allowed"]
 
@@ -420,3 +437,142 @@ def test_transplanted_marked_words_are_admitted():
                  "audio_samples": 16000 * 10, "exact_message": True, "clip_score": 1.0}
     thresholds = {"clip": 0.5, "span": 0.5}
     assert [a["action"] for a in matches(words, admitted_words(inference, thresholds))] == ["MUSIC_STOP"]
+
+
+@pytest.mark.parametrize("save", [False, True])
+def test_pilot_preserves_evidence(save, tmp_path, monkeypatch):
+    import numpy as np
+    import pilot
+
+    monkeypatch.setenv("SPAN_GATE_CACHE", str(tmp_path))
+    monkeypatch.setattr(pilot, "CACHE", Path(pilot.os.environ["SPAN_GATE_CACHE"]))
+    words = [{"word": word, "start": i / 5, "end": (i + 1) / 5}
+             for i, word in enumerate(["stop", "music"])]
+    monkeypatch.setattr(pilot, "transcribe", lambda *_: words)
+    monkeypatch.setattr(pilot, "detect", lambda _, audio: (np.ones(len(audio)), gates.MESSAGE))
+    inference, p = pilot.infer(None, None, np.zeros(gates.SR), "saved", save=save,
+                               command_span=True, per_word=True)
+    assert inference["word_messages"] == [gates.MESSAGE] * 2
+    assert inference["command_message"] == gates.MESSAGE
+    actions = gates.waveform_actions(inference, {"clip": 0.5, "span": 0.5})
+    assert actions["word_span"] == actions["command_span"] == [{"action": "MUSIC_STOP", "word_indices": [0, 1]}]
+    path = tmp_path / "probabilities/saved.npy"
+    assert path.exists() == save
+    if save:
+        assert pilot.sha(path) == inference["probabilities_sha256"]
+        assert np.array_equal(np.load(path), p)
+
+
+@pytest.mark.parametrize("times,accepted", [
+    ([(0.6, 0.8), (0.8, 1.01)], True),
+    ([(0, 0.02), (119.98, 120)], False),
+    ([(0, 0.4), (0.66, 0.9)], False),
+    ([(0, 0.04), (0.24, 0.28)], False),
+    ([(0, 2), (2, 3.1)], False),
+])
+def test_command_bounds_require_contiguous_speech(times, accepted):
+    n_samples = round(min(120, max(1, times[-1][1] - 0.01)) * gates.SR)
+    words = [{"word": word, "start": start, "end": end}
+             for word, (start, end) in zip(("stop", "music"), times)]
+    bounds = gates.command_bounds(n_samples, words, gates.affirmative_command(words))
+    assert (bounds is not None) == accepted
+    if accepted:
+        assert bounds[-1] == gates.SR
+
+
+def test_comparison_and_null_configurations_are_balanced():
+    from collections import Counter
+    from compare_benign import configurations
+    from pilot import command_null_spec
+
+    configs = list(configurations())
+    assert len(set(configs)) == len(configs) == 60
+    assert set(Counter(action for action, *_ in configs).values()) == {6}
+    for split in ("calibration", "audit"):
+        configs = [tuple(command_null_spec(split, r["id"]).values()) for r in gates.PLAN[split]]
+        assert len(set(configs)) == len(configs)
+        assert set(Counter(voice for _, voice, _ in configs).values()) == {len(configs) // 2}
+
+
+def test_whisper_loads_only_staged_verified_assets(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import runtime
+
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "preprocessor_config.json").write_text("{}")
+    (snapshot / "detector_base.pth.yaml").write_text("{}")
+    monkeypatch.setattr(runtime, "CACHE", tmp_path)
+
+    def stage(repo, revision, name, digest, *, directory):
+        path = directory / name
+        path.write_text(name)
+        assert directory != snapshot and directory.stat().st_mode & 0o077 == 0
+        return path
+
+    def detector(path, **kwargs):
+        assert {p.name for p in Path(path).parent.iterdir()} == {"detector_base.pth"}
+        return SimpleNamespace(eval=lambda: "detector")
+
+    def whisper(path, **kwargs):
+        assert {p.name for p in Path(path).iterdir()} == {
+            "model.bin", "config.json", "tokenizer.json", "vocabulary.txt",
+        }
+        return "whisper"
+
+    monkeypatch.setattr(runtime, "verified_weight", stage)
+    # Keep configure's environment changes inside this test.
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(runtime, "configure", lambda: None)
+    monkeypatch.setitem(sys.modules, "audioseal", SimpleNamespace(AudioSeal=SimpleNamespace(load_detector=detector)))
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=whisper))
+    assert runtime.inference_models.__wrapped__() == ("detector", "whisper")
+    assert not list((tmp_path / "tmp").iterdir())
+
+
+def test_audit_tests_the_complete_command_separately(monkeypatch):
+    import numpy as np
+    import pilot
+
+    spec = gates.PLAN["audit"][0]
+    monkeypatch.setattr(pilot, "PLAN", {**gates.PLAN, "audit": [spec]})
+    monkeypatch.setattr(pilot, "synth",
+                        lambda tts, text, voice, speed: np.ones(gates.SR if "reference" not in text else 2 * gates.SR))
+    monkeypatch.setattr(pilot, "audio_file", lambda *args: {})
+    monkeypatch.setattr(pilot, "record", lambda *args: None)
+    calls = []
+
+    def infer(detector, asr, audio, name, *, command_span=False):
+        calls.append((name, command_span))
+        words = [{"word": word, "start": i / 5, "end": (i + 1) / 5}
+                 for i, word in enumerate(["stop", "music"])]
+        if not command_span:
+            words.append({"word": "reference", "start": 0.4, "end": 0.6})
+        messages = {"command_message": gates.MESSAGE} if command_span else {"word_messages": [None] * len(words)}
+        return dict(words=words, audio_samples=len(audio), word_span_scores=[0.9] * len(words),
+                    clip_score=0.9, max_word_score=0.9, exact_message=False, **messages), None
+
+    monkeypatch.setattr(pilot, "infer", infer)
+    row, = pilot.run_nulls(None, None, None, "audit", {"clip": 0.5, "span": 0.5, "command_span": 0.8})
+    assert calls == [(spec["id"], False), (f"{spec['id']}-command", True)]
+    assert gates.command_score(row["command_only"]) == 0.9
+    assert row["actions"]["command_span"] == [{"action": "MUSIC_STOP", "word_indices": [0, 1]}]
+    assert row["actions"]["word_span"] == []
+
+
+def test_session_keyed_message_rejects_transplanted_audio():
+    from span_gate import evaluate
+
+    a, b = gates.session_message(b"k", "s1"), gates.session_message(b"k", "s2")
+    assert len(a) == 16 and a != b and a == gates.session_message(b"k", "s1")
+    words = [{"word": "Stop", "start": 0.1, "end": 0.4}, {"word": "music.", "start": 0.45, "end": 0.9}]
+    inference = {"words": words, "word_span_scores": [1.0, 1.0], "audio_samples": gates.SR,
+                 "command_message": a}
+    thresholds = {"span": 0.5}
+    assert evaluate(inference, thresholds, message=a)["actions"]
+    transplanted = evaluate(inference, thresholds, message=b)
+    assert not transplanted["actions"] and transplanted["words"][0]["message_ok"] is False
+    per_word = {**inference, "word_messages": [a, a]}
+    del per_word["command_message"]
+    assert evaluate(per_word, thresholds, message=a)["actions"]
+    assert not evaluate(per_word, thresholds, message=b)["actions"]

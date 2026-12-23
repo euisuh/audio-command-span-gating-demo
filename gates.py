@@ -7,6 +7,7 @@ Signed-chunk gate: every packet signs (session, index, total, prev_sha, samples,
 dropped, truncated, reordered or relabelled chunk set fails closed.
 """
 import hashlib
+import hmac
 import json
 import re
 from pathlib import Path
@@ -19,12 +20,21 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 ROOT = Path(__file__).resolve().parent
 SR = 16000
 MIN_SPAN = 1280  # samples (80 ms): shorter spans are not sent to the detector and count as undecodable
+MAX_COMMAND_SAMPLES = 3 * SR
+MAX_COMMAND_GAP = SR // 4
 MAX_SAMPLES = 600 * SR  # total per session, 10 minutes
 MAX_PACKETS = 1024
 NONCE_LOCK = Lock()
 MESSAGE = [int(x) for x in "1010010110100101"]
 PLAN = json.loads((ROOT / "allocation.json").read_text())
 PATTERNS = {k: v.split() for k, v in PLAN["actions"].items()}
+
+
+def session_message(secret, session):
+    """16-bit message bound to one session: HMAC-SHA256(secret, session)[:2] as bits.
+    Marked audio from another session decodes a different message, so it is not admitted."""
+    digest = hmac.new(secret, session.encode(), hashlib.sha256).digest()
+    return [(digest[i // 8] >> (7 - i % 8)) & 1 for i in range(len(MESSAGE))]
 
 
 def normalize(word):
@@ -62,11 +72,28 @@ def command_bounds(samples, words, command):
         return None
     selected = [words[i] for i in command["word_indices"]]
     spans = [word_bounds(samples, word, pad=0) for word in selected]
-    if any(span is None for span in spans) or selected[-1]["end"] > samples / SR:
+    if any(span is None for span in spans):
         return None
     if any(left["end"] > right["start"] for left, right in zip(selected, selected[1:])):
         return None
-    return spans[0][0], spans[-1][1]
+    start, end = spans[0][0], spans[-1][1]
+    speech = sum(b - a for a, b in spans)
+    if (end - start > MAX_COMMAND_SAMPLES or speech < max(MIN_SPAN, 0.6 * (end - start))
+            or any(b[0] - a[1] > MAX_COMMAND_GAP for a, b in zip(spans, spans[1:]))):
+        return None
+    return start, end
+
+
+def command_score(inference):
+    words = inference["words"]
+    scores = inference["word_span_scores"]
+    if len(scores) != len(words):
+        raise ValueError("word evidence lengths differ")
+    command = affirmative_command(words)
+    if command_bounds(audio_sample_count(inference), words, command) is None:
+        return None
+    selected = [scores[i] for i in command["word_indices"]]
+    return float(min(selected)) if all(map(finite_number, selected)) else None
 
 
 def audio_sample_count(inference, legacy=False):
@@ -114,7 +141,7 @@ def word_messages(detect_fn, audio, words):
     return out
 
 
-def admitted_words(inference, thresholds, legacy=False):
+def admitted_words(inference, thresholds, legacy=False, message=MESSAGE):
     """Per-word admission: score above the span threshold and the enrolled message decoded."""
     scores = inference["word_span_scores"]
     words = inference["words"]
@@ -128,12 +155,12 @@ def admitted_words(inference, thresholds, legacy=False):
             return [False] * len(scores)  # fail closed
         messages = [MESSAGE if inference["exact_message"] else None] * len(scores)  # clip message vouches for all
     admitted = []
-    for word, score, message in zip(words, scores, messages):
+    for word, score, decoded in zip(words, scores, messages):
         eligible = legacy
         if not legacy:
             span = word_bounds(samples, word, pad=0)
             eligible = span is not None and span[1] - span[0] >= MIN_SPAN
-        admitted.append(eligible and message == MESSAGE and finite_number(score)
+        admitted.append(eligible and decoded == message and finite_number(score)
                         and bool(score > thresholds["span"]))
     return admitted
 
@@ -141,20 +168,26 @@ def admitted_words(inference, thresholds, legacy=False):
 def waveform_actions(inference, thresholds, legacy=False):
     words = inference["words"]
     clip = inference["exact_message"] and inference["clip_score"] > thresholds["clip"]
-    return {
+    actions = {
         "no_gate": matches(words, [True] * len(words)),
         "utterance": matches(words, [clip] * len(words)),
         "word_span": matches(words, admitted_words(inference, thresholds, legacy)),
     }
 
+    if "command_message" in inference:
+        from span_gate import evaluate
 
-def gate_table(inference, thresholds, legacy=False):
+        actions["command_span"] = evaluate(inference, thresholds)["actions"]
+    return actions
+
+
+def gate_table(inference, thresholds, legacy=False, message=MESSAGE):
     """Per-word rows for the word-span gate: word, span, score, message decoded on the span, admitted."""
-    admitted = admitted_words(inference, thresholds, legacy)
+    admitted = admitted_words(inference, thresholds, legacy, message)
     messages = inference.get("word_messages")
     rows = []
     for i, (word, score) in enumerate(zip(inference["words"], inference["word_span_scores"])):
-        row = {"word": word["word"].strip(), "message_ok": None if messages is None else messages[i] == MESSAGE,
+        row = {"word": word["word"].strip(), "message_ok": None if messages is None else messages[i] == message,
                "admitted": admitted[i]}
         for key, value in (("start", word.get("start")), ("end", word.get("end")), ("score", score)):
             row[key] = float(value) if finite_number(value) else None

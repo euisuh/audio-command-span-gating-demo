@@ -79,7 +79,7 @@ jobs:
         env:
           SPAN_GATE_CACHE: ${{ github.workspace }}/cache
         run: |
-          span-gate --synth P022 --json > /tmp/span-gate.json
+          span-gate --synth P022 --json --require-action MUSIC_STOP > /tmp/span-gate.json
           python - <<'PY'
           import json
           with open("/tmp/span-gate.json") as stream:
@@ -88,8 +88,9 @@ jobs:
           words = evidence["words"]
           assert words and any(w["score"] is not None for w in words)
           assert all(set(w) == {"word", "start", "end", "score", "message_ok", "admitted"} for w in words)
-          assert all(type(w["admitted"]) is bool
+          assert all((w["admitted"] is None or type(w["admitted"]) is bool)
                      and (w["message_ok"] is None or type(w["message_ok"]) is bool) for w in words)
+          assert evidence["allowed"] is True and len(evidence["actions"]) == 1
           assert all(a["action"] == "MUSIC_STOP" and a["word_indices"]
                      and all(0 <= i < len(words) and words[i]["admitted"] for i in a["word_indices"])
                      for a in evidence["actions"])

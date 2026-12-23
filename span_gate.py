@@ -1,7 +1,7 @@
 """Run the word-span gate on your own clip: python span_gate.py clip.wav [--thresholds F] [--json].
 
 Prints word localization and admission evidence, plus any accepted command. Needs the full install
-for live audio. Replay uses the original benchmark parser.
+for live audio. Replay can display benchmark evidence or enforce the live grammar.
 """
 import argparse
 import json
@@ -14,13 +14,14 @@ MAX_FRAMES = MAX_SECONDS * MAX_SAMPLE_RATE
 HERE = Path(__file__).parent
 
 
-def evaluate(inference, thresholds, *, required_action=None):
+def evaluate(inference, thresholds, *, required_action=None, message=None):
     """Evaluate trusted inference for one affirmative command."""
-    from gates import (MESSAGE, MIN_SPAN, PATTERNS, affirmative_command, audio_sample_count,
+    from gates import (MESSAGE, PATTERNS, affirmative_command, audio_sample_count,
                        command_bounds, gate_table)
 
     if required_action is not None and required_action not in PATTERNS:
         raise ValueError(f"unknown action {required_action!r}")
+    expected = MESSAGE if message is None else message  # per-session: gates.session_message
     words = inference["words"]
     recognized = affirmative_command(words)
     span = command_bounds(audio_sample_count(inference), words, recognized)
@@ -28,16 +29,19 @@ def evaluate(inference, thresholds, *, required_action=None):
     if "command_message" in inference:
         mode = "command-span"
         indices = recognized["word_indices"] if recognized else []
-        message = inference["command_message"]
-        valid = span is not None and span[1] - span[0] >= MIN_SPAN
-        rows = gate_table({**inference, "word_messages": None}, thresholds)
-        for i in indices:
-            score = rows[i]["score"]
-            rows[i]["message_ok"] = message == MESSAGE if message is not None else None
-            rows[i]["admitted"] = (valid and message == MESSAGE and score is not None
-                                   and bool(score > thresholds["span"]))
+        decoded = inference["command_message"]
+        threshold = thresholds.get("command_span", thresholds["span"])
+        rows = gate_table({**inference, "word_messages": None}, thresholds, message=expected)
+        for i, row in enumerate(rows):
+            if i not in indices:
+                row["admitted"] = None
+                continue
+            score = row["score"]
+            row["message_ok"] = decoded == expected if decoded is not None else None
+            row["admitted"] = (span is not None and decoded == expected and score is not None
+                               and score > threshold)
     else:
-        rows = gate_table(inference, thresholds)
+        rows = gate_table(inference, thresholds, message=expected)
     actions = [recognized] if span and all(rows[i]["admitted"] for i in recognized["word_indices"]) else []
     evidence = {"mode": mode, "words": rows, "actions": actions}
     evidence["required_action"] = required_action
@@ -73,8 +77,9 @@ def show(evidence, as_json, metadata):
         msg = {True: "ok", False: "no", None: "n/a"}[r["message_ok"]]
         timing = "-".join(f"{t:.2f}" if type(t) in (float, int) else "n/a"
                           for t in (r["start"], r["end"]))
+        verdict = {True: "ADMIT", False: "block", None: "n/a"}[r["admitted"]]
         print(f"{timing:>12}  {r['word']:<14} score {score:>8}  "
-              f"message {msg:<3}  {'ADMIT' if r['admitted'] else 'block'}")
+              f"message {msg:<3}  {verdict}")
     print("actions:", [a["action"] for a in actions] or "none")
     return actions
 
@@ -117,7 +122,7 @@ def main():
     ap.add_argument("--thresholds", type=Path, help="override the replay directory threshold file")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require-action", metavar="ACTION", choices=sorted(PATTERNS),
-                    help="exit 3 if the action lacks admitted word indices (live or version-2 replay)")
+                    help="exit 3 if the action lacks admitted word indices (live or modern replay)")
     args = ap.parse_args()
     if sum(value is not None for value in (args.replay, args.synth, args.audio)) != 1:
         ap.error("give exactly one of a clip, --replay ID, or --synth ID")
@@ -131,7 +136,10 @@ def main():
         metadata["condition"] = args.condition
         inference = row[args.condition]
         legacy = "word_messages" not in inference
-        evidence = gate_evidence(inference, thresholds, legacy)
+        if "command_message" in inference or (args.require_action and not legacy):
+            evidence = evaluate(inference, thresholds, required_action=args.require_action)
+        else:
+            evidence = gate_evidence(inference, thresholds, legacy)
     elif args.synth:
         from gates import PLAN
 
