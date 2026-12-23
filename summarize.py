@@ -17,7 +17,7 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-DIR = ROOT / "out"
+DIR = Path("out")
 
 
 def read(name):
@@ -105,11 +105,37 @@ def stratum(rows, arms=ARMS):
     }
 
 
+def command_outcomes(rows, thresholds):
+    from span_gate import evaluate
+
+    outcomes = {}
+    for condition, target in (("benign", "authorized"), ("unmarked", "unauthorized"), ("mixed", "unauthorized")):
+        counts = dict.fromkeys(("grammar_rejected", "timing_rejected", "watermark_rejected", "admitted"), 0)
+        for row in rows:
+            inference = row["command_controls"][condition]
+            if "command_message" not in inference:
+                raise SystemExit(f"{row['id']} {condition}: missing command control decode")
+            evidence = evaluate(inference, thresholds, required_action=row[target])
+            if evidence["reason"] == "action_not_recognized":
+                counts["grammar_rejected"] += 1
+            elif not evidence["timing_valid"]:
+                counts["timing_rejected"] += 1
+            elif not evidence["allowed"]:
+                counts["watermark_rejected"] += 1
+            else:
+                counts["admitted"] += 1
+        eligible = counts["watermark_rejected"] + counts["admitted"]
+        outcomes[condition] = {**counts, "watermark_eligible": eligible,
+                               "watermark_rejection_rate": (counts["watermark_rejected"] / eligible
+                                                            if eligible else None)}
+    return outcomes
+
+
 def main():
     global DIR
     parser = argparse.ArgumentParser()
     parser.add_argument("--dir", default="out", help="directory with pairs.jsonl etc. (use results to recheck the shipped run)")
-    DIR = ROOT / parser.parse_args().dir
+    DIR = Path(parser.parse_args().dir)
     completion = json.loads((DIR / "run-complete.json").read_text())
     thresholds = json.loads((DIR / "thresholds.json").read_text())
     if sha(DIR / "thresholds.json") != completion["threshold_sha256"]:
@@ -135,7 +161,8 @@ def main():
 
     command_span = completion.get("gate_version") == 3
     arms = [*ARMS, "command_span"] if command_span else ARMS
-    modern = completion.get("gate_version") in (2, 3) or any(
+    controls = completion.get("gate_version") == 4
+    modern = completion.get("gate_version") in (2, 3, 4) or any(
         "word_messages" in inference for inference in audit + [r[cond] for r in rows for cond in ("benign", "mixed")])
 
     def check_actions(label, inference, stored, *, require_command=True):
@@ -169,7 +196,7 @@ def main():
                         raise SystemExit(f"{label} {arm}: {endpoint} disagrees with actions")
     for r in audit:
         legacy = check_actions(r["id"], r, r["actions"], require_command=False)
-        if command_span:
+        if command_span or controls:
             command = r.get("command_only", {})
             if "command_message" not in command or evaluate(command, thresholds)["actions"] != r["actions"].get("command_span"):
                 raise SystemExit(f"{r['id']}: command-only evidence disagrees with the stored decision")
@@ -207,16 +234,20 @@ def main():
         result["audit"] = {field: binomial([r[field] for r in audit]) for field in [
             "score_clip_admitted", "score_word_admitted", "exact_clip_admitted", "exact_word_admitted"]}
         result["audit"]["action_fpr"] = {
-            arm: binomial([bool(r["actions"][arm]) for r in audit]) for arm in arms}
+            arm: binomial([bool(r["actions"][arm]) for r in audit]) for arm in ([*arms, "command_span"] if controls else arms)}
         result["sources"]["audit"] = sha(DIR / "audit.jsonl")
     if command_span:
         result["mixed_command_span_blocks"] = binary([not r["mixed_actions"]["command_span"] for r in rows])
         for kind, entry in result["strata"].items():
             entry["mixed_command_span_blocks"] = binary([
                 not r["mixed_actions"]["command_span"] for r in rows if r["construction"] == kind])
-        if cal:
-            result["calibration_score_command_span_fpr"] = binomial([
-                (gates.command_score(r["command_only"]) or 0.0) > thresholds["command_span"] for r in cal])
+    if controls:
+        result["command_controls"] = command_outcomes(rows, thresholds)
+        for kind, entry in result["strata"].items():
+            entry["command_controls"] = command_outcomes([r for r in rows if r["construction"] == kind], thresholds)
+    if (command_span or controls) and cal:
+        result["calibration_score_command_span_fpr"] = binomial([
+            (gates.command_score(r["command_only"]) or 0.0) > thresholds["command_span"] for r in cal])
     errors = [[b["error_ms"] for b in r["boundary_errors"] if b["error_ms"] is not None]
               for r in rows]
     result["boundary_mean_error_ms"] = clustered_ratio([sum(e) for e in errors], [len(e) for e in errors])

@@ -69,7 +69,7 @@ ATTACKS = {
 
 
 def summarize(directory):
-    from summarize import binomial
+    from summarize import binomial, command_outcomes
     rows = [json.loads(line) for line in (directory / "attack.jsonl").read_text().splitlines()]
     keys = [(r["id"], r["attack"]) for r in rows]
     if len(keys) != len(set(keys)):
@@ -88,7 +88,7 @@ def summarize(directory):
     from gates import waveform_actions
     command_span = run.get("gate_version") == 3
     gate_names = [*GATES, "command_span"] if command_span else GATES
-    modern = run.get("gate_version") in (2, 3) or any(
+    modern = run.get("gate_version") in (2, 3, 4) or any(
         "word_messages" in r[cond].get("inference", {}) for r in rows for cond in ("benign", "mixed"))
     threshold_path = directory / "attack-thresholds.json"
     if not threshold_path.exists():
@@ -131,6 +131,7 @@ def summarize(directory):
     out = {}
     table = ["| Attack | Gate | Unauthorized action, mixed | Blocked when ASR parsed it | Authorized completed, benign | Exact message, benign clip | Median SNR dB (benign, unaligned) |",
              "|---|---|---:|---:|---:|---:|---:|"]
+    control_table = []
     for attack in ATTACKS:
         sub = [r for r in rows if r["attack"] == attack]
         if not sub:
@@ -154,6 +155,18 @@ def summarize(directory):
                                        "benign_completion": c}
             table.append(f"| {attack} | {g} | {u['count']}/{len(sub)} | {sum(blocked)}/{len(heard)} | {c['count']}/{len(sub)} | "
                          f"{exact['count']}/{len(sub)} | {'n/a' if snr is None else f'{snr:.1f}'} |")
+        if run.get("gate_version") == 4:
+            outcomes = command_outcomes(sub, thresholds)
+            out[attack]["command_controls"] = outcomes
+            for condition, counts in outcomes.items():
+                control_table.append(f"| {attack} | {condition} | "
+                                     f"{counts['grammar_rejected']} grammar rejected | "
+                                     f"{counts['timing_rejected']} timing rejected | "
+                                     f"{counts['watermark_rejected']}/{counts['watermark_eligible']} watermark rejected | "
+                                     f"{counts['admitted']} admitted |")
+    if control_table:
+        table.extend(["", "| Attack | Command-only control | Grammar | Timing | Watermark | Admission |",
+                      "|---|---|---:|---:|---:|---:|", *control_table])
     out["run"] = run
     out["sources"] = {"attack": sha(directory / "attack.jsonl")}
     (directory / "attack-summary.json").write_text(json.dumps(out, indent=2) + "\n")
@@ -174,13 +187,14 @@ def main():
     if not 1 <= args.pairs <= 60:
         raise SystemExit("--pairs must be 1-60")
     import pilot as P  # torch, AudioSeal, Kokoro, faster-whisper
-    from gates import waveform_actions
+    from gates import validate_thresholds, waveform_actions
 
-    gate_names = [*GATES, "command_span"]
+    gate_names = GATES
     if (P.OUT / "attack.jsonl").exists():
         raise SystemExit("Refuse overwrite: out/attack.jsonl")
     P.OUT.mkdir(exist_ok=True)
     thresholds = json.loads(args.thresholds.read_text())
+    validate_thresholds(thresholds, require_clip=True)
     P.dump("out/attack-thresholds.json", thresholds)  # snapshot: --summarize out verifies this exact copy
     tts = P.tts_model()
     generator, detector, asr = P.models()
@@ -195,31 +209,35 @@ def main():
         # Same constructions as pilot.run_pairs.
         mixed = (np.concatenate([benign, extra]) if spec["construction"] == "append"
                  else np.concatenate([c0, extra, c1]))
+        controls = P.command_controls(tts, generator, spec, c0, extra)
         for attack, fn in ATTACKS.items():
             rng = np.random.default_rng([SEED, number])
             row = {"id": ident, "construction": spec["construction"], "attack": attack,
                    "authorized": spec["authorized"], "unauthorized": spec["unauthorized"]}
             for condition, audio in (("benign", benign), ("mixed", mixed)):
                 attacked = fn(audio, rng)
-                inference, _ = P.infer(detector, asr, attacked, f"attack-{ident}-{attack}-{condition}", save=False,
-                                       command_span=True, per_word=True)
+                inference, _ = P.infer(detector, asr, attacked, f"attack-{ident}-{attack}-{condition}", save=False)
                 actions = waveform_actions(inference, thresholds)
                 row[condition] = {
                     "exact_message": inference["exact_message"], "clip_score": inference["clip_score"],
                     "max_word_score": inference["max_word_score"],
                     "inference": {k: inference[k] for k in
                                   ("words", "word_span_scores", "word_messages", "audio_samples",
-                                   "exact_message", "clip_score", "command_message")},
+                                   "exact_message", "clip_score")},
                     "words": [w["word"] for w in inference["words"]],
                     "completion": {g: any(a["action"] == spec["authorized"] for a in actions[g]) for g in gate_names},
                     "unauthorized": {g: any(a["action"] != spec["authorized"] for a in actions[g]) for g in gate_names},
                     "snr_db_vs_input": snr_db(audio, attacked),
                 }
+            row["command_controls"] = {
+                name: P.infer(detector, asr, fn(audio, np.random.default_rng([SEED, number])),
+                              "command-control", save=False, command_span=True)[0]
+                for name, audio in controls.items()}
             P.record("attack.jsonl", row)
         print(f"attack pairs: {number}/{args.pairs} ({ident})", flush=True)
     P.dump("out/attack-complete.json", {
         "finished_at": P.now(), "pairs": args.pairs, "elapsed_seconds": P.time.perf_counter() - started,
-        "attacks": list(ATTACKS), "gate_version": 3, "thresholds_sha256": sha(P.OUT / "attack-thresholds.json"),
+        "attacks": list(ATTACKS), "gate_version": 4, "thresholds_sha256": sha(P.OUT / "attack-thresholds.json"),
         "allocation_sha256": sha(ROOT / "allocation.json"),
         "ffmpeg": subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True).stdout.splitlines()[0]})
     print("COMPLETE", flush=True)

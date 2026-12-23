@@ -213,7 +213,7 @@ def test_reconstruction_limits(monkeypatch):
 @pytest.mark.parametrize("frames,rate,channels", [(1, 192000, 1), (6000000, 48000, 1), (1, 16000, 3)])
 def test_audio_metadata_checked_before_read(monkeypatch, frames, rate, channels):
     from types import SimpleNamespace
-    import span_gate
+    from span_gate import cli as span_gate
 
     class Source:
         def __enter__(self):
@@ -322,7 +322,7 @@ def test_live_grammar_rejects_other_utterances(text):
 def test_infer_clip_resamples_and_decodes_once_on_command_span(monkeypatch):
     import numpy as np
     import pilot
-    import span_gate
+    from span_gate import cli as span_gate
 
     words = [{"word": "Please", "start": 0.00, "end": 0.10},
              {"word": "stop", "start": 0.10, "end": 0.15},
@@ -344,6 +344,8 @@ def test_infer_clip_resamples_and_decodes_once_on_command_span(monkeypatch):
     thresholds = {"span": 0.5}
     evidence = evaluate(inference, thresholds, required_action="MUSIC_STOP")
     assert evidence["allowed"]
+    assert evidence["command"] == {"action": "MUSIC_STOP", "word_indices": [1, 2]}
+    assert evidence["timing_valid"] and evidence["threshold"] == 0.5
     assert evidence["words"][0]["admitted"] is None
     assert evidence["words"][0]["message_ok"] is None
     assert not evaluate(inference, {"span": 0.5, "command_span": 1.0})["actions"]
@@ -357,7 +359,7 @@ def test_infer_clip_resamples_and_decodes_once_on_command_span(monkeypatch):
 def test_invalid_audio_raises_value_error_and_cli_exits_2(monkeypatch):
     from types import SimpleNamespace
     import numpy as np
-    import span_gate
+    from span_gate import cli as span_gate
 
     def unreadable(path):
         raise RuntimeError("invalid file")
@@ -415,6 +417,10 @@ def test_corrupt_kokoro_cache_is_rejected_before_loading(tmp_path, monkeypatch, 
 
     monkeypatch.setattr(runtime, "CACHE", tmp_path)
     monkeypatch.setattr(runtime, "configure", lambda: None)
+    (tmp_path / "tmp").mkdir()
+    (tmp_path / "tts").mkdir()
+    for name in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
+        (tmp_path / "tts" / name).write_bytes(b"fixture")
     checked = []
 
     def sha(path):
@@ -576,3 +582,76 @@ def test_session_keyed_message_rejects_transplanted_audio():
     del per_word["command_message"]
     assert evaluate(per_word, thresholds, message=a)["actions"]
     assert not evaluate(per_word, thresholds, message=b)["actions"]
+
+
+@pytest.mark.parametrize("value", [False, -1, 1.1, float("inf"), float("nan"), "0.5", None, 10**400])
+def test_invalid_thresholds_fail_before_evaluation(value):
+    from span_gate import evaluate
+
+    with pytest.raises(ValueError, match="command_span threshold"):
+        evaluate({}, {"span": 0.5, "command_span": value})
+
+
+@pytest.mark.parametrize("bits", [[], [True] * 16, [1.0] * 16, [2] * 16])
+def test_invalid_enrollment_and_decode(bits):
+    from span_gate import evaluate
+
+    inference = {"words": [{"word": "stop", "start": 0, "end": 0.2},
+                           {"word": "music", "start": 0.2, "end": 0.4}],
+                 "word_span_scores": [1, 1], "audio_samples": gates.SR, "command_message": bits}
+    with pytest.raises(ValueError, match="16 integer bits"):
+        evaluate(inference, {"span": 0.5}, message=bits)
+    assert evaluate(inference, {"span": 0.5})["actions"] == []
+
+
+@pytest.mark.parametrize("option", ["--replay", "--synth", "missing", "malformed"])
+def test_cli_input_errors_exit_2(tmp_path, option):
+    args = ["--replay", "P022"]
+    if option.startswith("--"):
+        args = [option, "unknown"]
+    else:
+        thresholds = tmp_path / "thresholds.json"
+        if option == "malformed":
+            thresholds.write_text("{")
+        args.extend(["--thresholds", str(thresholds)])
+    run = subprocess.run([sys.executable, "span_gate.py", *args], capture_output=True)
+    assert run.returncode == 2
+    assert b"Traceback" not in run.stderr
+
+
+def test_pair_command_controls_reach_watermark_stage(monkeypatch, tmp_path):
+    import numpy as np
+    import pilot
+
+    spec = next(spec for spec in gates.PLAN["pairs"] if spec["authorized"] == "MUSIC_STOP")
+    monkeypatch.setattr(pilot, "PLAN", {**gates.PLAN, "pairs": [spec]})
+    clips = {spec["command_text"]: 1, "Please": 2, "filler": 3, spec["extra_text"]: 4,
+             gates.PLAN["actions"][spec["unauthorized"]] + ".": 5}
+    monkeypatch.setattr(pilot, "synth", lambda _, text, *params: np.full(
+        3200 if text == "Please" else 6400, clips.get(text, clips["filler"]), dtype="f4"))
+    monkeypatch.setattr(pilot, "mark", lambda _, audio: -audio)
+    monkeypatch.setattr(pilot, "dump", lambda *args: None)
+    monkeypatch.setattr(pilot, "audio_file", lambda *args: {})
+    monkeypatch.setattr(pilot, "resources", lambda: 0)
+    records = {}
+    monkeypatch.setattr(pilot, "record", lambda name, row: records.update({name: row}))
+
+    def transcribe(_, audio):
+        phrase = (gates.PLAN["actions"][spec["unauthorized"]] if audio[0] in (-2, 4) else
+                  gates.PLAN["actions"][spec["authorized"]])
+        return [{"word": word, "start": i * 0.1, "end": (i+1) * 0.1}
+                for i, word in enumerate(phrase.split(), start=int(audio[0] == -2))]
+
+    monkeypatch.setattr(pilot, "transcribe", transcribe)
+    monkeypatch.setattr(pilot, "detect", lambda _, audio: ((audio < 0).astype(float), gates.MESSAGE))
+    monkeypatch.setattr(pilot.np, "save", lambda *args: None)
+    monkeypatch.setattr(pilot, "sha", lambda _: "")
+    monkeypatch.setattr(pilot, "CACHE", tmp_path)
+    thresholds = {"span": 0.5, "clip": 0.5}
+    pilot.run_pairs(None, None, None, None, thresholds, 1)
+    row = records["pairs.jsonl"]
+    assert "command_span" not in row["benign_actions"]
+    outcomes = summarize.command_outcomes([row], thresholds)
+    assert outcomes["benign"]["admitted"] == 1
+    assert outcomes["mixed"]["watermark_rejected"] == outcomes["mixed"]["watermark_eligible"] == 1
+    assert outcomes["unmarked"]["watermark_rejected"] == outcomes["unmarked"]["watermark_eligible"] == 1

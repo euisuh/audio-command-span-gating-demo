@@ -34,7 +34,7 @@ Callers supplying their own trusted inference must provide `audio_samples` at 16
 
 ## Explore evidence
 
-Open [the evidence explorer](docs/explorer.html) in a browser and load the output of `span-gate --replay P022 --json > evidence.json` or a live run. Load the corresponding audio file to see its waveform and follow the transcript during playback. Select a word to seek to its start. Files are processed locally in the browser.
+Open [the evidence explorer](docs/explorer.html) in a browser and load the output of `span-gate --replay P022 --json > evidence.json` or a live run. Load the corresponding audio file to see its waveform and follow the transcript during playback. Select a word to seek to its start. With command-span JSON from a live run or `--synth`, the explorer overlays word localization scores on the waveform. Adjust the threshold to preview admission and download the preview with its source evidence. Files are processed locally in the browser.
 
 ## Command-only comparison and codec robustness
 
@@ -44,7 +44,7 @@ The earlier arm64 macOS run completed 15/60 per-word trials and 60/60 command-sp
 
 With FFmpeg installed, run `python compare_benign.py --codecs > codec-comparison.json` for clean, MP3 64 kbit/s and Opus 16 kbit/s comparisons. The JSON includes clip-level completion, false-reject and false-accept counts with binomial intervals. The unmarked controls use the same source speech. Localization survival is reported as passing command words out of the words in correctly recognized commands.
 
-No full live-gate null-audit or mixed-clip counts are published yet. Run `python pilot.py` and `python summarize.py` for those measurements. Version 3 calibrates the command-span localization cutoff on the lowest command-word score in each of 100 unmarked command-only clips with valid grammar and timing. Other clips contribute zero to the calibration. It reports action false accepts on 300 new command-only nulls with disjoint voices, plus blocked mixed clips by construction. The bundled thresholds predate this calibration and the live gate falls back to the historical span cutoff when `command_span` is absent. The mixed clips contain additional words, which the live grammar can reject before watermark evidence is checked. The existing FFmpeg/noise evaluation also reports a command-span arm in new logs.
+Run `python pilot.py` and `python summarize.py` to measure the live gate. Fresh runs calibrate the command-span cutoff on 100 unmarked command-only clips and audit it on 300 nulls with disjoint voices. The bundled thresholds predate that calibration, so the live gate falls back to the bundled span cutoff. The pilot and FFmpeg/noise benchmark report separate command-only controls: a marked command segment, a complete unmarked command, and a marked “please” followed by unmarked command words. The summaries count grammar rejection (including wrong recognized actions), timing rejection, watermark rejection and admission. Only clips that recognize the intended action and pass timing enter the watermark rejection denominator. The published historical tables use the original benchmark grammar.
 
 
 ## What the historical experiment shows
@@ -64,7 +64,7 @@ Source for every number above: [results/summary.json](results/summary.json) (arm
 ## What it is not
 
 - The 100-point gap between the utterance gate and the word-span gate is largely by construction. The extra command is fixed, unmarked synthetic audio placed at a fixed phrase boundary, and the utterance gate is defined to look at one clip-level verdict. The gap measures what each gate is defined to check, not a vulnerability found against a real system. The original pilot tried no adaptive attacker, removal, transplantation, forging, or detector optimisation ([docs/PROTOCOL.md](docs/PROTOCOL.md), Scope section). A later removal-attack arm (below) adds simple, non-optimised noise and codec transforms; forging and detector optimisation are still untested.
-- Transplantation succeeds by construction against the waveform arm. Every marked sample carries the same 16-bit message, bound to no session, time or word order. An attacker holding recorded marked speech can cut words out and reorder them into a new command; the reordered command can still decode the message and clear each word's span threshold (`test_transplanted_marked_words_are_admitted` pins this). Only the signed-chunk arm resists it. Cross-session replay is closed at the decision layer: `gates.session_message(secret, session)` derives a per-session 16-bit message and `evaluate(..., message=...)` admits only audio that decodes it (`test_session_keyed_message_rejects_transplanted_audio`). The generator does not embed it yet (`pilot.mark` still uses the fixed message), and a per-word, time-varying message that stops within-session reordering is not built. No measured results for either.
+- The waveform marker is a public, fixed 16-bit value. Recorded marked words can still clear the waveform gate after rearrangement. The optional expected-message argument exists for controlled tests. A 16-bit match provides no authentication or replay protection.
 - Scope is synthetic text-to-speech with preset Kokoro voices, a fixed set of ten enumerated commands, and a simple exact-word-sequence parser. Distinct voice presets are not verified distinct human speakers. No real speakers, no microphone or loudspeaker capture, no codecs ([docs/PROTOCOL.md](docs/PROTOCOL.md); original risk notes in [docs/NOVELTY.md](docs/NOVELTY.md)).
 - "Authorized" means the clip carries one enrolled 16-bit AudioSeal message. This assumes an attacker cannot use the embedder; public AudioSeal marks are not cryptographic speaker authentication ([docs/NOVELTY.md](docs/NOVELTY.md)).
 - The fixed message supplies no session, position, or word-order binding. The waveform gate accepts rearranged marked speech whenever ASR recognizes a listed command and the shared message and each word’s localization score pass. The signed-chunk gate verifies the original positions and sequence of its chunks.
@@ -149,7 +149,7 @@ These are 60 pairs of synthetic speech with one detector and one fixed threshold
 
 ## Limits of the signed-chunk arm
 
-Packets are reassembled by signed index, so arrival order does not matter; dropped, truncated, relabelled or foreign-chain chunks fail closed. `reconstruct(..., nonces=set)` rejects unknown or already-used session ids, so a recorded session cannot be replayed once the verifier issues random nonces and passes them in. The shipped pilot uses the pair ID as session and does not pass `nonces`, so its arm does not resist replay. Verification accepts at most 1,024 packets and 10 minutes of sample data per session. Signed audio must be finite and one-dimensional. Within one verifier process, concurrent calls sharing the same nonce set can consume a nonce only once.
+Packets are reassembled by signed index, so arrival order does not matter; dropped, truncated, relabelled or foreign-chain chunks fail closed. `reconstruct(..., nonces=set)` rejects unknown or already-used session ids, so a recorded session cannot be replayed once the verifier issues random nonces and passes them in. Fresh pilot runs use separate random verifier-issued identifiers for benign and mixed inputs and consume each on verification. The archived run used pair IDs and had no freshness check. Applications making authenticated decisions must supply a verifier-owned set of single-use identifiers. Verification accepts at most 1,024 packets and 10 minutes of sample data per session. Signed audio must be finite and one-dimensional. Within one verifier process, concurrent calls sharing the same nonce set can consume a nonce only once.
 
 ## Pinned versions and licences
 
@@ -215,7 +215,7 @@ Full run, 100 calibration clips, 300 audit clips, 60 pairs (about 21 minutes in 
 
 Outputs go to `out/` and the scripts refuse to overwrite it; delete `out/` to rerun. To recheck the shipped numbers without any models: `.venv/bin/python summarize.py --dir results` (rewrites `results/summary.json`; `git diff` should show no change). Use the light dependencies for this check. For replay of a local pilot, pass `--replay-dir out`. Attack thresholds are stored in `out/attack-thresholds.json`.
 
-Reduced runs report `"verdict": "REVISE"`. The GO/KILL rule applies to the full allocation. The original arms and historical replay retain their benchmark parser. The additional command-span arm uses the live grammar.
+Reduced runs report `"verdict": "REVISE"`. The GO/KILL rule applies to the full allocation. The original arms and historical replay retain their benchmark parser. The separate command-only controls use the live grammar.
 
 ## Layout
 

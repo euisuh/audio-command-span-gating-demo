@@ -23,8 +23,13 @@
 <label>Matching audio file (optional) <input id="clip" type="file" accept="audio/*,.wav"></label>
 <p id="status" role="status"></p>
 <audio id="player" controls preload="metadata" hidden></audio>
-<canvas id="waveform" width="900" height="130" role="img" aria-label="Audio waveform and playback position" hidden></canvas>
+<canvas id="waveform" width="900" height="130" role="img" aria-label="Audio waveform, word localization scores and playback position" hidden></canvas>
 <p id="actions"></p>
+<div id="preview" hidden>
+  <label>Command-span threshold preview <input id="threshold" type="number" min="0" max="1" step="any" required></label>
+  <p id="projected" role="status"></p>
+  <a id="export" download="threshold-preview.json">Download threshold preview</a>
+</div>
 <table>
   <thead><tr><th>Word</th><th>Time (s)</th><th>Score</th><th>Message</th><th>Verdict</th></tr></thead>
   <tbody id="words"></tbody>
@@ -40,6 +45,11 @@ const words = document.getElementById("words");
 const status = document.getElementById("status");
 const actions = document.getElementById("actions");
 const download = document.getElementById("download");
+const preview = document.getElementById("preview");
+const threshold = document.getElementById("threshold");
+const projected = document.getElementById("projected");
+const exportLink = document.getElementById("export");
+let evidence;
 let rows = [];
 let peaks = [];
 
@@ -77,7 +87,7 @@ function renderEvidence(data) {
                          w.admitted === null ? "Not evaluated" : w.admitted ? "Admitted" : "Blocked"]) {
       row.insertCell().textContent = value;
     }
-    return {row, seek, start: w.start, end: w.end};
+    return {row, seek, start: w.start, end: w.end, score: w.score};
   });
   words.replaceChildren(...rows.map(({row}) => row));
   updatePlayback();
@@ -95,10 +105,42 @@ function updatePlayback() {
   ctx.fillStyle = "#245680";
   peaks.forEach(([lo, hi], x) => ctx.fillRect(x, (1 - hi) * height / 2, 1, Math.max(1, (hi - lo) * height / 2)));
   if (Number.isFinite(player.duration) && player.duration > 0) {
+    const pixelsPerSecond = width / player.duration;
+    for (const {start, end, score} of rows) {
+      if (start === null || end === null || end <= start || score === null) continue;
+      const strength = Math.max(0, Math.min(score, 1));
+      ctx.fillStyle = `rgba(16, 105, 78, ${strength})`;
+      ctx.fillRect(start * pixelsPerSecond, height - 12, (end - start) * pixelsPerSecond, 12);
+    }
     ctx.fillStyle = "#b01938";
     ctx.fillRect(player.currentTime / player.duration * width, 0, 2, height);
   }
 }
+
+function updatePreview() {
+  if (exportLink.hasAttribute("href")) URL.revokeObjectURL(exportLink.href);
+  exportLink.removeAttribute("href");
+  exportLink.hidden = true;
+  if (preview.hidden) return;
+  if (!threshold.validity.valid) {
+    projected.textContent = "Enter a threshold from 0 to 1.";
+    return;
+  }
+  const cutoff = threshold.valueAsNumber;
+  const command = evidence.command;
+  const allowed = evidence.timing_valid && command.word_indices.every(i => {
+    const word = evidence.words[i];
+    return word.message_ok === true && word.score !== null && word.score > cutoff;
+  });
+  projected.textContent = !command ? "No complete command"
+      : !evidence.timing_valid ? "Command timing rejected"
+      : allowed ? command.action + " would be admitted" : command.action + " would be blocked";
+  const payload = {threshold: cutoff, projected_actions: allowed ? [command] : [], source_evidence: evidence};
+  exportLink.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], {type: "application/json"}));
+  exportLink.hidden = false;
+}
+
+threshold.oninput = updatePreview;
 
 report.onchange = async () => {
   if (!report.files.length) return;
@@ -108,6 +150,16 @@ report.onchange = async () => {
     const data = JSON.parse(await file.text());
     if (report.files[0] !== file) return;
     renderEvidence(data);
+    evidence = data;
+    const command = data.command;
+    const validCommand = command && typeof command.action === "string"
+        && Array.isArray(command.word_indices) && command.word_indices.length > 0
+        && command.word_indices.every(i => Number.isInteger(i) && i >= 0 && i < data.words.length);
+    preview.hidden = !(data.mode === "command-span" && Number.isFinite(data.threshold)
+        && data.threshold >= 0 && data.threshold <= 1 && typeof data.timing_valid === "boolean"
+        && (validCommand || (command === null && !data.timing_valid)));
+    threshold.value = data.threshold;
+    updatePreview();
     if (download.href) URL.revokeObjectURL(download.href);
     download.href = URL.createObjectURL(file);
     download.hidden = false;
@@ -117,6 +169,8 @@ report.onchange = async () => {
     words.replaceChildren();
     rows = [];
     actions.textContent = "";
+    preview.hidden = true;
+    updatePreview();
     download.hidden = true;
     status.textContent = error.message;
   }

@@ -48,7 +48,7 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--codecs", action="store_true", help="include MP3/Opus and unmarked controls")
-    parser.add_argument("--thresholds", type=Path, default=gates.ROOT / "results/thresholds.json")
+    parser.add_argument("--thresholds", type=Path, default=Path(__file__).with_name("results") / "thresholds.json")
     args = parser.parse_args()
     thresholds = json.loads(args.thresholds.read_text())
     names = ("none", "mp3_64k", "opus_16k") if args.codecs else ("none",)
