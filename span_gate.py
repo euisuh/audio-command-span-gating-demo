@@ -1,7 +1,7 @@
 """Run the word-span gate on your own clip: python span_gate.py clip.wav [--thresholds F] [--json].
 
-Prints one row per ASR word: span score, whether the enrolled 16-bit message decodes on that word's
-own span, and admitted/blocked, then the commands the gate would act on. Needs the full install.
+Prints word localization and admission evidence, plus any accepted command. Needs the full install
+for live audio. Replay uses the original benchmark parser.
 """
 import argparse
 import json
@@ -15,20 +15,37 @@ HERE = Path(__file__).parent
 
 
 def evaluate(inference, thresholds, *, required_action=None):
-    """Evaluate trusted per-word inference for a voice-agent integration."""
-    from gates import PATTERNS, matches
+    """Evaluate trusted inference for one affirmative command."""
+    from gates import (MESSAGE, MIN_SPAN, PATTERNS, affirmative_command, audio_sample_count,
+                       command_bounds, gate_table)
 
     if required_action is not None and required_action not in PATTERNS:
         raise ValueError(f"unknown action {required_action!r}")
-    evidence = gate_evidence(inference, thresholds, legacy=False)
+    words = inference["words"]
+    recognized = affirmative_command(words)
+    span = command_bounds(audio_sample_count(inference), words, recognized)
+    mode = "per-word"
+    if "command_message" in inference:
+        mode = "command-span"
+        indices = recognized["word_indices"] if recognized else []
+        message = inference["command_message"]
+        valid = span is not None and span[1] - span[0] >= MIN_SPAN
+        rows = gate_table({**inference, "word_messages": None}, thresholds)
+        for i in indices:
+            score = rows[i]["score"]
+            rows[i]["message_ok"] = message == MESSAGE if message is not None else None
+            rows[i]["admitted"] = (valid and message == MESSAGE and score is not None
+                                   and bool(score > thresholds["span"]))
+    else:
+        rows = gate_table(inference, thresholds)
+    actions = [recognized] if span and all(rows[i]["admitted"] for i in recognized["word_indices"]) else []
+    evidence = {"mode": mode, "words": rows, "actions": actions}
     evidence["required_action"] = required_action
     if required_action is not None:
         evidence["allowed"] = any(a["action"] == required_action for a in evidence["actions"])
         evidence["reason"] = None
         if not evidence["allowed"]:
-            words = inference["words"]
-            recognized = matches(words, [True] * len(words))
-            evidence["reason"] = ("word_evidence_rejected" if any(a["action"] == required_action for a in recognized)
+            evidence["reason"] = ("word_evidence_rejected" if recognized and recognized["action"] == required_action
                                   else "action_not_recognized")
     return evidence
 
@@ -41,8 +58,7 @@ def gate_evidence(inference, thresholds, legacy):
     return {"mode": "legacy" if legacy else "per-word", "words": rows, "actions": actions}
 
 
-def show(inference, thresholds, legacy, as_json, metadata):
-    evidence = gate_evidence(inference, thresholds, legacy)
+def show(evidence, as_json, metadata):
     rows, actions = evidence["words"], evidence["actions"]
     if as_json:
         print(json.dumps({**metadata, **evidence}, indent=2))
@@ -50,7 +66,7 @@ def show(inference, thresholds, legacy, as_json, metadata):
     if metadata:
         print(f"{metadata['id']} {metadata['construction']} {metadata['condition']}: "
               f"authorized {metadata['authorized']}, injected {metadata['unauthorized']}")
-    if legacy:
+    if evidence["mode"] == "legacy":
         print("legacy run: clip-level message")
     for r in rows:
         score = "n/a" if r["score"] is None else f"{r['score']:.4f}"
@@ -64,14 +80,28 @@ def show(inference, thresholds, legacy, as_json, metadata):
 
 
 def read_audio(path):
+    """Compatibility entry point for callers expecting CLI-style validation errors."""
+    try:
+        return _read_audio(path)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def _read_audio(path):
     import soundfile as sf
 
-    with sf.SoundFile(path) as source:
-        rate, frames = source.samplerate, source.frames
-        if not (1 <= source.channels <= 2 and 8000 <= rate <= MAX_SAMPLE_RATE
-                and 0 < frames <= min(MAX_FRAMES, MAX_SECONDS * rate)):
-            raise SystemExit(f"need 1-2 channels, 8-{MAX_SAMPLE_RATE // 1000} kHz, and 0 < duration <= {MAX_SECONDS} s")
-        return source.read(frames=frames, dtype="float32", always_2d=True), rate
+    try:
+        with sf.SoundFile(path) as source:
+            rate, frames = source.samplerate, source.frames
+            if not (1 <= source.channels <= 2 and 8000 <= rate <= MAX_SAMPLE_RATE
+                    and 0 < frames <= min(MAX_FRAMES, MAX_SECONDS * rate)):
+                raise ValueError(f"need 1-2 channels, 8-{MAX_SAMPLE_RATE // 1000} kHz, and 0 < duration <= {MAX_SECONDS} s")
+            audio = source.read(frames=frames, dtype="float32", always_2d=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"cannot read audio: {exc}") from exc
+    if len(audio) != frames:
+        raise ValueError("truncated audio")
+    return audio, rate
 
 
 def main():
@@ -87,7 +117,7 @@ def main():
     ap.add_argument("--thresholds", type=Path, help="override the replay directory threshold file")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require-action", metavar="ACTION", choices=sorted(PATTERNS),
-                    help="exit 3 if the action lacks admitted word indices (per-word runs only)")
+                    help="exit 3 if the action lacks admitted word indices (live or version-2 replay)")
     args = ap.parse_args()
     if sum(value is not None for value in (args.replay, args.synth, args.audio)) != 1:
         ap.error("give exactly one of a clip, --replay ID, or --synth ID")
@@ -101,6 +131,7 @@ def main():
         metadata["condition"] = args.condition
         inference = row[args.condition]
         legacy = "word_messages" not in inference
+        evidence = gate_evidence(inference, thresholds, legacy)
     elif args.synth:
         from gates import PLAN
 
@@ -110,12 +141,17 @@ def main():
         inference = infer_synthetic(spec)
         metadata = {key: spec[key] for key in ("id", "construction", "authorized", "unauthorized")}
         metadata["condition"] = "benign"
-        legacy = False
+        evidence = evaluate(inference, thresholds, required_action=args.require_action)
     else:
-        inference = infer_clip(args.audio)
-        metadata, legacy = {}, False
-    actions = show(inference, thresholds, legacy, args.json, metadata)
-    if args.require_action is not None and (legacy or not any(a["action"] == args.require_action for a in actions)):
+        try:
+            inference = infer_clip(args.audio)
+        except ValueError as exc:
+            ap.error(str(exc))
+        metadata = {}
+        evidence = evaluate(inference, thresholds, required_action=args.require_action)
+    actions = show(evidence, args.json, metadata)
+    if args.require_action is not None and (evidence["mode"] == "legacy"
+                                            or not any(a["action"] == args.require_action for a in actions)):
         raise SystemExit(3)
 
 
@@ -123,27 +159,27 @@ def infer_clip(path):
     from scipy.signal import resample_poly
     import numpy as np
     from gates import SR
-    audio, sr = read_audio(path)
-    audio = audio.mean(axis=1)
+    audio, sr = _read_audio(path)
     if not np.isfinite(audio).all():
-        raise SystemExit("audio has non-finite samples")
+        raise ValueError("audio has non-finite samples")
+    audio = audio.mean(axis=1, dtype=np.float64).astype(np.float32)
     if sr != SR:
         audio = resample_poly(audio, SR, sr).astype(np.float32)
     import pilot as P
-    _, detector, asr = P.models()
-    inference, _ = P.infer(detector, asr, audio, "span-gate", save=False)
+    if not np.isfinite(audio).all():
+        raise ValueError("resampled audio has non-finite samples")
+    detector, asr = P.inference_models()
+    inference, _ = P.infer(detector, asr, audio, "span-gate", save=False, command_span=True)
     return inference
 
 
 def infer_synthetic(spec):
-    import numpy as np
     import pilot as P
 
     tts = P.tts_model()
     generator, detector, asr = P.models()
-    audio = np.concatenate([P.synth(tts, spec[field], spec["voice"], spec["speed"])
-                            for field in ("command_text", "filler_text")])
-    inference, _ = P.infer(detector, asr, P.mark(generator, audio), "span-gate", save=False)
+    audio = P.synth(tts, spec["command_text"], spec["voice"], spec["speed"])
+    inference, _ = P.infer(detector, asr, P.mark(generator, audio), "span-gate", save=False, command_span=True)
     return inference
 
 

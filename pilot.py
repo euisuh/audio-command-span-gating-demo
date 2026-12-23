@@ -1,8 +1,11 @@
 """Frozen defensive pilot. Sandbox actions are JSON only."""
-from runtime import *
+from runtime import (CACHE, ROOT, detect, dump, inference_models as inference_models, mark, models,
+                     sha, synth, transcribe, tts_model)
 from gates import *
 import gates
 import argparse
+import os
+import time
 from pathlib import Path
 import datetime
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -35,6 +38,8 @@ def record(filename, row):
 
 
 def audio_file(name, audio):
+    import soundfile as sf
+
     path = CACHE / "audio" / f"{name}.wav"
     path.parent.mkdir(parents=True, exist_ok=True)
     sf.write(path, audio, SR, subtype="FLOAT")
@@ -42,7 +47,7 @@ def audio_file(name, audio):
             "samples": len(audio), "seconds": len(audio) / SR}
 
 
-def infer(detector, asr, audio, name, save=True):
+def infer(detector, asr, audio, name, save=True, *, command_span=False):
     t = time.perf_counter()
     p, bits = detect(detector, audio)
     detection_seconds = time.perf_counter() - t
@@ -51,15 +56,20 @@ def infer(detector, asr, audio, name, save=True):
     words = transcribe(asr, audio)
     asr_seconds = time.perf_counter() - t
     scores = [word_score(p, w) for w in words]
-    messages = gates.word_messages(lambda span: detect(detector, span)[1], audio, words)
     info = {}
+    if command_span:
+        span = gates.command_bounds(len(audio), words, gates.affirmative_command(words))
+        info["command_message"] = (detect(detector, audio[span[0]:span[1]])[1]
+                                   if span and span[1] - span[0] >= MIN_SPAN else None)
+    else:
+        info["word_messages"] = gates.word_messages(lambda span: detect(detector, span)[1], audio, words)
     if save:
         path = CACHE / "probabilities" / f"{name}.npy"
         path.parent.mkdir(parents=True, exist_ok=True)
         np.save(path, p)
         info = {"probabilities_path": os.path.relpath(path, ROOT), "probabilities_sha256": sha(path)}
     return {
-        "words": words, "word_span_scores": scores, "word_messages": messages, "bits": bits,
+        "words": words, "word_span_scores": scores, "bits": bits,
         "audio_samples": len(audio),
         "exact_message": bits == MESSAGE, "clip_score": float(np.mean(p > 0.5)),
         "max_word_score": max((s for s in scores if s is not None), default=0.0),

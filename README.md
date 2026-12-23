@@ -11,28 +11,36 @@ span-gate --replay P022
 
 In that clip-level replay, the marked `MUSIC_STOP` command is admitted and the unmarked `DOOR_CLOSE` command is blocked. The table below identifies which rule produced each result.
 
-## Try the per-word gate
+## Try the live command gate
 
-With the full install, `span-gate --synth P022` synthesizes and marks one benign clip locally, then prints the verdict for each word. Use `span-gate clip.wav` for your own audio. Input must have one or two channels, a sample rate from 8 to 48 kHz, and a duration of at most 120 seconds.
+With the full install, `span-gate --synth P022` synthesizes and marks one command locally. Use `span-gate clip.wav` for your own audio. Input must have one or two channels, a sample rate from 8 to 48 kHz, and a duration of at most 120 seconds.
 
-A voice-agent wrapper can use `python span_gate.py clip.wav --json --require-action MUSIC_STOP`. The JSON includes word timestamps, admission verdicts and the word indices that support each action. Exit status 0 means the requested action has per-word evidence. Exit status 3 means the wrapper should decline the action. Treat any other nonzero status as a processing failure.
+The live gate accepts a single complete listed command, optionally prefixed with “please” and followed by a period or exclamation mark. Negation, questions and extra words reject the utterance. Command words need ordered, non-overlapping timestamps within the clip. The detector decodes the enrolled message once on the unpadded command span. Each command word still needs a passing localization score, using the lower of the 10th percentiles with and without 50 ms padding.
 
-In Python, `span_gate.evaluate(inference, thresholds, required_action="MUSIC_STOP")` returns an `allowed` verdict and its word and action evidence. Declines distinguish `action_not_recognized` from `word_evidence_rejected`. Pass output from your trusted inference pipeline or from `span_gate.infer_clip(path)` with the full install. Use the same threshold file as the CLI.
+A voice-agent wrapper can use `span-gate clip.wav --json --require-action MUSIC_STOP`. Exit status 0 admits the action, status 3 declines it, and status 2 indicates an input or usage error. The JSON supplies timestamps, localization scores, admission verdicts and the word indices supporting each action. On live output, `message_ok` on each command word refers to the shared span decode.
 
-## Current per-word results
+```python
+import json
+from pathlib import Path
+from span_gate import evaluate, infer_clip
 
-Each word needs the exact enrolled message on its own span and both localization scores above the threshold. Scores use the 10th percentile on the span with and without 50 ms padding. The run reused the allocation and reproduced both historical threshold values.
+thresholds = json.loads(Path("results/thresholds.json").read_text())
+verdict = evaluate(infer_clip("clip.wav"), thresholds, required_action="MUSIC_STOP")
+if verdict["allowed"]:
+    print(verdict["actions"])
+```
 
-| Gate | Unauthorized actions, 60 mixed clips | Authorized command completed, 60 benign clips |
-|---|---:|---:|
-| No gate | 60/60 | 60/60 |
-| Utterance gate | 60/60 | 60/60 |
-| Word-span gate with per-word message | 0/60 | 19/60 |
-| Signed original chunks | 0/60 | 60/60 |
+Callers supplying their own trusted inference must provide `audio_samples` at 16 kHz, ASR `words`, `word_span_scores` and `command_message` (decoded bits or null). The library raises `ValueError` on malformed audio. A decline reports `action_not_recognized` or `word_evidence_rejected`.
 
-These per-word numbers come from a local run that is not yet shipped under `results/per-word/`; its audit and attack logs are incomplete, so CI re-derives only the historical `results/` run. Re-running `pilot.py` and `attack.py` and shipping the output is the open item.
+## Explore evidence
 
-The per-word gate declined 41 of the 60 genuine commands, exceeding the pilot's five-percentage-point benign-loss criterion.
+Open [the evidence explorer](docs/explorer.html) in a browser and load the output of `span-gate --replay P022 --json > evidence.json` or a live run. Load the corresponding audio file to see its waveform and follow the transcript during playback. Select a word to seek to its start. Files are processed locally in the browser.
+
+## Paired benign comparison
+
+Run `python compare_benign.py` after the full setup. It synthesizes the 60 allocated commands without filler and compares both decode rules on the same audio, ASR words, affirmative grammar, and localization threshold. The historical experiment below used longer clips with filler and a substring parser.
+
+On arm64 macOS with Python 3.14, per-word decoding completed 15/60 commands (25%). Command-span decoding completed 60/60 (100%). The raw results cover benign completion on this synthetic set. [Paired results](results/benign-comparison.json)
 
 ## What the historical experiment shows
 
@@ -51,11 +59,11 @@ Source for every number above: [results/summary.json](results/summary.json) (arm
 ## What it is not
 
 - The 100-point gap between the utterance gate and the word-span gate is largely by construction. The extra command is fixed, unmarked synthetic audio placed at a fixed phrase boundary, and the utterance gate is defined to look at one clip-level verdict. The gap measures what each gate is defined to check, not a vulnerability found against a real system. The original pilot tried no adaptive attacker, removal, transplantation, forging, or detector optimisation ([docs/PROTOCOL.md](docs/PROTOCOL.md), Scope section). A later removal-attack arm (below) adds simple, non-optimised noise and codec transforms; forging and detector optimisation are still untested.
-- Transplantation succeeds by construction against the waveform arm. Every marked sample carries the same 16-bit message, bound to no session, time or word order. An attacker holding recorded marked speech can cut words out and reorder them into a new command; each word still decodes the message and clears the span threshold, so the per-word gate admits it (`test_transplanted_marked_words_are_admitted` pins this). Only the signed-chunk arm resists it. A session-keyed, time-varying message would close the gap; it is not built.
+- Transplantation succeeds by construction against the waveform arm. Every marked sample carries the same 16-bit message, bound to no session, time or word order. An attacker holding recorded marked speech can cut words out and reorder them into a new command; the reordered command can still decode the message and clear each word's span threshold (`test_transplanted_marked_words_are_admitted` pins this). Only the signed-chunk arm resists it. A session-keyed, time-varying message would close the gap; it is not built.
 - Scope is synthetic text-to-speech with preset Kokoro voices, a fixed set of ten enumerated commands, and a simple exact-word-sequence parser. Distinct voice presets are not verified distinct human speakers. No real speakers, no microphone or loudspeaker capture, no codecs ([docs/PROTOCOL.md](docs/PROTOCOL.md); original risk notes in [docs/NOVELTY.md](docs/NOVELTY.md)).
 - "Authorized" means the clip carries one enrolled 16-bit AudioSeal message. This assumes an attacker cannot use the embedder; public AudioSeal marks are not cryptographic speaker authentication ([docs/NOVELTY.md](docs/NOVELTY.md)).
-- The fixed message supplies no session, position, or word-order binding. The waveform gate accepts rearranged marked speech whenever ASR recognizes a listed command and each word still passes both checks. The signed-chunk gate verifies the original positions and sequence of its chunks.
-- ASR assigns the timestamps used to locate each word. Alignment errors can shift a short word's span into adjacent marked speech. The live gate requires both padded and unpadded localization scores to clear the threshold and checks the unpadded span length. This still depends on ASR alignment.
+- The fixed message supplies no session, position, or word-order binding. The waveform gate accepts rearranged marked speech whenever ASR recognizes a listed command and the shared message and each word’s localization score pass. The signed-chunk gate verifies the original positions and sequence of its chunks.
+- ASR assigns the timestamps used to locate each word. Alignment errors can shift a short word's span into adjacent marked speech. The live gate requires both padded and unpadded localization scores to clear the threshold and checks the unpadded command span length. This still depends on ASR alignment.
 - The signed baseline uses authenticated transport packets (each signs session, index, chunk count and the previous chunk's hash, so dropped, truncated or reordered chunk sets fail closed; the shipped run's packets predate the count and hash fields), so it is not a waveform-only defense and is not a reproduction of MerkleSpeech ([docs/PROTOCOL.md](docs/PROTOCOL.md), arms section).
 - 60 pairs is small. The zero-harm count has an exact one-sided 95% upper bound of 4.87% under independent trials ([results/summary.json](results/summary.json)).
 
@@ -95,7 +103,7 @@ Null (no-watermark) clips, voices disjoint from the pairs ([results/summary.json
 | Exact enrolled-message required, word level (shipped run: clip-level message, per-word score) | 0/300 |
 | Parser actions after word-span gating | 0/300 |
 
-The historical run required one clip-level message decode plus a score for each word. The current gate checks the message on each word's own unpadded span. Spans under 80 ms count as undecodable.
+The historical run required one clip-level message decode plus a score for each word. Subsequent version-2 pilot runs check the message on each word’s own unpadded span. The live integration instead requires a command span of at least 80 ms and decodes the message there.
 
 CI re-derives the three waveform arms and their pair and audit outcomes from shipped scores. The signed pair arm lacks packet evidence in the shipped data. The historical removal log lacks inference evidence, so CI verifies its coverage and regenerates its table from stored decisions.
 
@@ -170,7 +178,7 @@ Full install on Python 3.12 or newer from a checkout:
 pip install '.[full]'
 export SPAN_GATE_CACHE="$PWD/cache"
 ./fetch_kokoro.sh
-span-gate --synth P022 --json --require-action MUSIC_STOP
+span-gate --synth P022 --json
 ```
 
 Use a virtual environment to keep these dependencies isolated. Source runs default to the checkout's `cache/` directory. The installed CLI defaults to `~/.cache/span-gate`; set `SPAN_GATE_CACHE` so the fetch script and CLI share a directory.
@@ -202,16 +210,7 @@ Full run, 100 calibration clips, 300 audit clips, 60 pairs (about 21 minutes in 
 
 Outputs go to `out/` and the scripts refuse to overwrite it; delete `out/` to rerun. To recheck the shipped numbers without any models: `.venv/bin/python summarize.py --dir results` (rewrites `results/summary.json`; `git diff` should show no change). Use the light dependencies for this check. For replay of a local pilot, pass `--replay-dir out`. Attack thresholds are stored in `out/attack-thresholds.json`.
 
-The first five pairs in the current run produced these counts with the shipped thresholds:
-
-```
-no_gate        unauthorized (mixed clips) 5/5   benign completion 5/5
-utterance      unauthorized (mixed clips) 5/5   benign completion 5/5
-word_span      unauthorized (mixed clips) 0/5   benign completion 1/5
-signed_chunks  unauthorized (mixed clips) 0/5   benign completion 5/5
-```
-
-The summary also prints `"verdict": "REVISE"` for a reduced run; the GO/KILL rule only applies to the full allocation. The five pairs are the first five entries of `pairs` in `allocation.json` (P022, P053, P043, P050, P055).
+Reduced runs report `"verdict": "REVISE"`. The GO/KILL rule applies to the full allocation. The pilot and replay retain their benchmark parser.
 
 ## Layout
 
@@ -226,7 +225,7 @@ espeak-ng, used by Kokoro for phonemes, crashed here when the venv sat under a v
 
 ## CI
 
-GitHub Actions runs Ruff, byte compilation, ShellCheck and `pytest test_gates.py`. It re-derives `results/summary.json`, regenerates `allocation.json`, `results/attack-table.md` and `docs/figure.svg`, and checks them against the committed outputs. The scheduled and manually dispatched Linux smoke job installs the full extra on Python 3.12 and requires P022 to admit `MUSIC_STOP` with the expected command words. Its first verified Linux run is pending.
+GitHub Actions runs Ruff, byte compilation, ShellCheck and `pytest test_gates.py`. It re-derives `results/summary.json`, regenerates `allocation.json`, `results/attack-table.md` and `docs/figure.svg`, and checks them against the committed outputs. The scheduled and manually dispatched Linux smoke job installs the full extra on Python 3.12 and validates the structure of live P022 model output. Model-free tests exercise both admission and rejection with stubbed ASR and detector output. Its first verified Linux run is pending.
 
 ## Citing
 

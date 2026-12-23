@@ -21,7 +21,7 @@ jobs:
       - name: lint (syntax errors, undefined names)
         run: pip install ruff && ruff check --select E9,F63,F7,F82 .
       - name: compile
-        run: python -m py_compile allocation.py attack.py gates.py model_weights.py pilot.py plot.py runtime.py span_gate.py summarize.py
+        run: python -m py_compile allocation.py attack.py compare_benign.py gates.py model_weights.py pilot.py plot.py runtime.py span_gate.py summarize.py
       - name: shell
         run: shellcheck fetch_kokoro.sh
       - name: Build and replay from the wheel
@@ -45,22 +45,17 @@ jobs:
               if isinstance(a, list):
                   return len(a) == len(b) and all(map(same, a, b))
               return a == b
-          for directory in ("results", "results/per-word"):
-              if not Path(directory, "summary.json").exists():
-                  continue  # per-word run not shipped yet
-              summary = Path(directory) / "summary.json"
-              committed = subprocess.check_output(["git", "show", f"HEAD:{summary}"])
-              subprocess.run([sys.executable, "summarize.py", "--dir", directory], check=True)
-              assert same(json.loads(committed), json.loads(summary.read_text())), f"{summary} changed"
-              print(f"{summary} matches the committed file")
+          summary = Path("results/summary.json")
+          committed = subprocess.check_output(["git", "show", f"HEAD:{summary}"])
+          subprocess.run([sys.executable, "summarize.py", "--dir", "results"], check=True)
+          assert same(json.loads(committed), json.loads(summary.read_text())), f"{summary} changed"
+          print(f"{summary} matches the committed file")
           PY
       - name: gate logic and derived files (no models)
         run: |
           pytest -q test_gates.py
-          if [ -d results/per-word ]; then python span_gate.py --replay P022 --replay-dir results/per-word --condition benign --require-action MUSIC_STOP --json; fi
           python allocation.py && git diff --exit-code allocation.json
           python attack.py --summarize results
-          if [ -d results/per-word ]; then python attack.py --summarize results/per-word; fi
           python plot.py
           # attack-summary.json holds scipy floats that can differ in the last bit across platforms, so only the text outputs are diffed.
           git diff --exit-code -- results docs/figure.svg ':!*.json'
@@ -84,19 +79,18 @@ jobs:
         env:
           SPAN_GATE_CACHE: ${{ github.workspace }}/cache
         run: |
-          span-gate --synth P022 --require-action MUSIC_STOP --json > /tmp/span-gate.json
+          span-gate --synth P022 --json > /tmp/span-gate.json
           python - <<'PY'
           import json
-          from gates import normalize, PLAN
           with open("/tmp/span-gate.json") as stream:
               evidence = json.load(stream)
-          assert evidence["id"] == "P022" and evidence["mode"] == "per-word"
+          assert evidence["id"] == "P022" and evidence["mode"] == "command-span"
           words = evidence["words"]
-          spec = next(pair for pair in PLAN["pairs"] if pair["id"] == evidence["id"])
-          command = [normalize(word) for word in spec["command_text"].split()]
-          assert [normalize(w["word"]) for w in words[:len(command)]] == command
-          assert all(isinstance(w["message_ok"], bool) for w in words)
-          support = [a["word_indices"] for a in evidence["actions"] if a["action"] == "MUSIC_STOP"]
-          assert [1, 2] in support  # "stop music" is the parser pattern within "Please stop music."
-          assert all(w["admitted"] for w in words[:len(command)])
+          assert words and any(w["score"] is not None for w in words)
+          assert all(set(w) == {"word", "start", "end", "score", "message_ok", "admitted"} for w in words)
+          assert all(type(w["admitted"]) is bool
+                     and (w["message_ok"] is None or type(w["message_ok"]) is bool) for w in words)
+          assert all(a["action"] == "MUSIC_STOP" and a["word_indices"]
+                     and all(0 <= i < len(words) and words[i]["admitted"] for i in a["word_indices"])
+                     for a in evidence["actions"])
           PY

@@ -1,54 +1,47 @@
 """Shared CPU runtime. All writable state stays under this project."""
 import os
 from pathlib import Path
+from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CACHE = ROOT / "cache" if (ROOT / "fetch_kokoro.sh").is_file() else Path.home() / ".cache/span-gate"
 CACHE = Path(os.environ.get("SPAN_GATE_CACHE", DEFAULT_CACHE)).resolve()
-(CACHE / "tmp").mkdir(parents=True, exist_ok=True)  # phonemizer needs TMPDIR to exist
-for name, relative in {
-    "OMP_NUM_THREADS": "2",
-    "OPENBLAS_NUM_THREADS": "2",
-    "MKL_NUM_THREADS": "2",
-    "VECLIB_MAXIMUM_THREADS": "2",
-    "HF_HOME": str(CACHE / "hf"),
-    "HF_HUB_DISABLE_XET": "1",
-    "HF_HUB_DISABLE_TELEMETRY": "1",
-    "AUDIOSEAL_CACHE_DIR": str(CACHE),
-    "XDG_CACHE_HOME": str(CACHE),
-    "TORCH_HOME": str(CACHE / "torch"),
-    "TMPDIR": str(CACHE / "tmp"),
-}.items():
-    os.environ[name] = relative
 
 import atexit
 import shutil
 import tempfile
 import json
-import time
-import importlib.metadata
 import numpy as np
-from gates import SR, MESSAGE
-import soundfile as sf
-import torch
-import onnxruntime as ort
-from scipy.signal import resample_poly
-import espeakng_loader
-from kokoro_onnx import Kokoro
-from kokoro_onnx.config import EspeakConfig
-from audioseal import AudioSeal
-from faster_whisper import WhisperModel
+from gates import MESSAGE
 from model_weights import AUDIOSEAL_REVISION, WHISPER_REVISION, sha, verified_weight
 
-torch.set_num_threads(2)
-torch.set_num_interop_threads(2)
-torch.manual_seed(20261002)
+
+def configure():
+    """Supply cache defaults before a model loader imports its dependencies."""
+    (CACHE / "tmp").mkdir(parents=True, exist_ok=True)
+    for name, value in {
+        "OMP_NUM_THREADS": "2",
+        "OPENBLAS_NUM_THREADS": "2",
+        "MKL_NUM_THREADS": "2",
+        "VECLIB_MAXIMUM_THREADS": "2",
+        "HF_HOME": str(CACHE / "hf"),
+        "HF_HUB_DISABLE_XET": "1",
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+        "AUDIOSEAL_CACHE_DIR": str(CACHE),
+        "XDG_CACHE_HOME": str(CACHE),
+        "TORCH_HOME": str(CACHE / "torch"),
+        "TMPDIR": str(CACHE / "tmp"),
+    }.items():
+        os.environ.setdefault(name, value)
 
 
 def espeak_config():
     """espeak-ng fails (prints a bogus phontab error and the process dies) when the espeakng_loader
     package sits under a very long path, as in a deeply nested venv. Observed here with a 194
     character data path; a 159 character one worked. If the path is long, run from a short copy."""
+    import espeakng_loader
+    from kokoro_onnx.config import EspeakConfig
+
     data, lib = espeakng_loader.get_data_path(), espeakng_loader.get_library_path()
     if len(data) < 150:
         return EspeakConfig(data_path=data, lib_path=lib)
@@ -59,16 +52,30 @@ def espeak_config():
 
 
 def tts_model():
+    configure()
+    model = CACHE / "tts/kokoro-v1.0.onnx"
+    voices = CACHE / "tts/voices-v1.0.bin"
+    for path, digest in (
+        (model, "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"),
+        (voices, "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"),
+    ):
+        if sha(path) != digest:
+            raise RuntimeError(f"SHA-256 mismatch for {path}")
+    import onnxruntime as ort
+    from kokoro_onnx import Kokoro
+
     options = ort.SessionOptions()
     options.intra_op_num_threads = 2
     options.inter_op_num_threads = 1
-    session = ort.InferenceSession(str(CACHE / "tts/kokoro-v1.0.onnx"),
+    session = ort.InferenceSession(str(model),
                                   sess_options=options, providers=["CPUExecutionProvider"])
-    return Kokoro.from_session(session, str(CACHE / "tts/voices-v1.0.bin"),
+    return Kokoro.from_session(session, str(voices),
                                espeak_config=espeak_config())
 
 
 def synth(tts, text, voice, speed=1.0):
+    from scipy.signal import resample_poly
+
     audio, sr = tts.create(text, voice=voice, speed=speed,
                            lang="en-gb" if voice.startswith("b") else "en-us")
     assert sr == 24000 and len(audio) and np.max(np.abs(audio)) > 0.01
@@ -83,8 +90,24 @@ def dump(path, obj):
 
 
 def models():
+    configure()
+    import torch
+    from audioseal import AudioSeal
+
+    torch.set_num_threads(2)
+    torch.manual_seed(20261002)
     generator_path = verified_weight("facebook/audioseal", AUDIOSEAL_REVISION, "generator_base.pth",
                                      "7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748")
+    generator = AudioSeal.load_generator(str(generator_path), nbits=len(MESSAGE), device="cpu").eval()
+    return generator, *inference_models()
+
+
+@lru_cache(maxsize=1)
+def inference_models():
+    configure()
+    from audioseal import AudioSeal
+    from faster_whisper import WhisperModel
+
     detector_path = verified_weight("facebook/audioseal", AUDIOSEAL_REVISION, "detector_base.pth",
                                     "8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9")
     whisper_files = {
@@ -95,14 +118,15 @@ def models():
     }
     whisper_paths = {name: verified_weight("Systran/faster-whisper-tiny", WHISPER_REVISION, name, digest)
                      for name, digest in whisper_files.items()}
-    generator = AudioSeal.load_generator(str(generator_path), nbits=len(MESSAGE), device="cpu").eval()
     detector = AudioSeal.load_detector(str(detector_path), nbits=len(MESSAGE), device="cpu").eval()
     asr = WhisperModel(str(whisper_paths["model.bin"].parent), device="cpu", compute_type="int8",
                        cpu_threads=2, num_workers=1, local_files_only=True)
-    return generator, detector, asr
+    return detector, asr
 
 
 def mark(generator, audio):
+    import torch
+
     wav = torch.from_numpy(audio.copy())[None, None]
     with torch.inference_mode():
         residual = generator.get_watermark(wav, message=torch.tensor([MESSAGE]))
@@ -110,6 +134,8 @@ def mark(generator, audio):
 
 
 def detect(detector, audio):
+    import torch
+
     with torch.inference_mode():
         probability, bits = detector(torch.from_numpy(audio.copy())[None, None])
     p = probability[0, 1].numpy().copy()

@@ -44,6 +44,38 @@ def matches(words, admitted):
     return actions
 
 
+def affirmative_command(words):
+    """Recognize one complete command, optionally prefixed with 'please'."""
+    transcript = " ".join(w["word"].strip() for w in words)
+    match = re.fullmatch(r"(please )?([a-z]+(?: [a-z]+)*)[.!]?", transcript, flags=re.I | re.ASCII)
+    if match:
+        command = match[2].lower().split()
+        first = int(match[1] is not None)
+        for action, pattern in PATTERNS.items():
+            if command == pattern and len(words) == first + len(pattern):
+                return {"action": action, "word_indices": list(range(first, len(words)))}
+    return None
+
+
+def command_bounds(samples, words, command):
+    if command is None:
+        return None
+    selected = [words[i] for i in command["word_indices"]]
+    spans = [word_bounds(samples, word, pad=0) for word in selected]
+    if any(span is None for span in spans) or selected[-1]["end"] > samples / SR:
+        return None
+    if any(left["end"] > right["start"] for left, right in zip(selected, selected[1:])):
+        return None
+    return spans[0][0], spans[-1][1]
+
+
+def audio_sample_count(inference, legacy=False):
+    samples = inference.get("audio_samples", MAX_SAMPLES if legacy else None)
+    if type(samples) is not int or not 0 < samples <= MAX_SAMPLES:
+        raise ValueError("invalid or missing audio sample count (audio_samples)")
+    return samples
+
+
 def finite_number(value):
     return (isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool)
             and bool(np.isfinite(value)))
@@ -90,13 +122,11 @@ def admitted_words(inference, thresholds, legacy=False):
     if len(scores) != len(words) or (messages is not None and
                                     (not isinstance(messages, list) or len(messages) != len(words))):
         raise ValueError("word evidence lengths differ")
+    samples = audio_sample_count(inference, legacy)
     if messages is None:
         if not legacy:
             return [False] * len(scores)  # fail closed
         messages = [MESSAGE if inference["exact_message"] else None] * len(scores)  # clip message vouches for all
-    samples = inference.get("audio_samples", MAX_SAMPLES)
-    if type(samples) is not int or not 0 < samples <= MAX_SAMPLES:
-        raise ValueError("invalid audio sample count")
     admitted = []
     for word, score, message in zip(words, scores, messages):
         eligible = legacy
@@ -272,7 +302,8 @@ def selfcheck():
     assert word_score(np.ones(SR), {"start": 0.1, "end": 0.2}) == 1
     assert word_score(np.ones(SR), {"start": np.float64(0.1), "end": np.float64(0.2)}) == 1
     thr = {"clip": 0.5, "span": 0.5}
-    base = {"words": words, "word_span_scores": [1.0] * 6, "exact_message": True, "clip_score": 1.0}
+    base = {"words": words, "word_span_scores": [1.0] * 6, "exact_message": True, "clip_score": 1.0,
+            "audio_samples": SR}
     assert len(waveform_actions(base, thr, legacy=True)["word_span"]) == 1  # legacy clip-level fallback
     assert waveform_actions(base, thr)["word_span"] == []  # no word_messages: fail closed by default
     # an ASR end up to 20 ms past the clip is clamped, not blocked

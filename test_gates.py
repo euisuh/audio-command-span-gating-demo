@@ -151,6 +151,7 @@ def test_attack_blocks_given_target_recognition_only(results):
         "words": [{"word": "play", "start": 0.0, "end": 0.2},
                   {"word": "music", "start": 0.2, "end": 0.4}],
         "word_span_scores": [0.0, 0.0], "word_messages": [None, None],
+        "audio_samples": gates.SR,
         "exact_message": False, "clip_score": 0.0,
     }
     condition = {"inference": inference, "exact_message": False, "clip_score": 0.0,
@@ -241,6 +242,7 @@ def test_replay_json_and_required_action(results):
 
     def use_per_word_messages(rows):
         inference = rows[0]["mixed"]
+        inference["audio_samples"] = 10 * gates.SR
         inference["word_messages"] = [gates.MESSAGE] * len(inference["words"])
         return rows
 
@@ -271,6 +273,8 @@ def test_structured_gate_evidence():
     }
     thresholds = {"span": 0.5}
     assert evaluate(inference, thresholds, required_action="MUSIC_STOP")["allowed"]
+    with pytest.raises(ValueError, match="audio_samples"):
+        evaluate({k: v for k, v in inference.items() if k != "audio_samples"}, thresholds)
     absent = evaluate(inference, thresholds, required_action="MUSIC_PLAY")
     assert not absent["allowed"] and absent["reason"] == "action_not_recognized"
     with pytest.raises(ValueError, match="unknown action"):
@@ -285,6 +289,72 @@ def test_structured_gate_evidence():
     for field in ("word_span_scores", "word_messages"):
         with pytest.raises(ValueError, match="lengths differ"):
             evaluate({**inference, field: []}, thresholds, required_action="MUSIC_STOP")
+    for words in (inference["words"][::-1],
+                  [{**word, "start": 0.0, "end": 0.2} for word in inference["words"]]):
+        assert not evaluate({**inference, "words": words}, thresholds, required_action="MUSIC_STOP")["allowed"]
+
+
+@pytest.mark.parametrize("text", ["do not open door.", "never open door!", "open door?",
+                                  "open door. close door.", "don't open door", "please, open door"])
+def test_live_grammar_rejects_other_utterances(text):
+    from span_gate import evaluate
+
+    words = [{"word": word, "start": i / 5, "end": (i + 1) / 5} for i, word in enumerate(text.split())]
+    inference = {"words": words, "word_span_scores": [1.0] * len(words),
+                 "command_message": gates.MESSAGE, "audio_samples": gates.SR}
+    verdict = evaluate(inference, {"span": 0.5}, required_action="DOOR_OPEN")
+    assert not verdict["allowed"] and verdict["reason"] == "action_not_recognized"
+
+
+def test_infer_clip_resamples_and_decodes_once_on_command_span(monkeypatch):
+    import numpy as np
+    import pilot
+    import span_gate
+
+    words = [{"word": "Please", "start": 0.00, "end": 0.10},
+             {"word": "stop", "start": 0.10, "end": 0.15},
+             {"word": "music.", "start": 0.15, "end": 0.20}]
+    monkeypatch.setattr(span_gate, "_read_audio", lambda path: (np.ones((24000, 2), dtype="f4"), 24000))
+    monkeypatch.setattr(pilot, "inference_models", lambda: (None, None))
+    monkeypatch.setattr(pilot, "transcribe", lambda asr, audio: words)
+    sizes = []
+
+    def detect(detector, audio):
+        sizes.append(len(audio))
+        return np.ones(len(audio)), gates.MESSAGE
+
+    monkeypatch.setattr(pilot, "detect", detect)
+    inference = span_gate.infer_clip("example.wav")
+    assert sizes == [gates.SR, 1600]
+    assert inference["audio_samples"] == gates.SR
+    evaluate = span_gate.evaluate
+    thresholds = {"span": 0.5}
+    assert evaluate(inference, thresholds, required_action="MUSIC_STOP")["allowed"]
+    for invalid in ({"command_message": None}, {"word_span_scores": [1, 0, 1]}):
+        assert not evaluate({**inference, **invalid}, thresholds, required_action="MUSIC_STOP")["allowed"]
+    for invalid_span in ({"start": 0.14}, {"end": 1.01}):
+        changed = [*words[:2], {**words[2], **invalid_span}]
+        assert not evaluate({**inference, "words": changed}, thresholds, required_action="MUSIC_STOP")["allowed"]
+
+
+def test_invalid_audio_raises_value_error_and_cli_exits_2(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    import span_gate
+
+    def unreadable(path):
+        raise RuntimeError("invalid file")
+
+    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(SoundFile=unreadable))
+    with pytest.raises(ValueError, match="invalid file"):
+        span_gate.infer_clip("invalid.wav")
+    monkeypatch.setattr(sys, "argv", ["span_gate.py", "invalid.wav"])
+    with pytest.raises(SystemExit) as exc:
+        span_gate.main()
+    assert exc.value.code == 2
+    monkeypatch.setattr(span_gate, "_read_audio", lambda path: (np.full((10, 1), np.inf), gates.SR))
+    with pytest.raises(ValueError, match="non-finite"):
+        span_gate.infer_clip("invalid.wav")
 
 
 def test_low_unpadded_localization_blocks_word():
@@ -320,6 +390,26 @@ def test_model_hash_is_checked_on_cached_files(tmp_path, monkeypatch):
     path.write_bytes(b"changed weights")
     with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
         verified_weight("example/model", "pinned", path.name, expected)
+
+
+@pytest.mark.parametrize("corrupt", ["kokoro-v1.0.onnx", "voices-v1.0.bin"])
+def test_corrupt_kokoro_cache_is_rejected_before_loading(tmp_path, monkeypatch, corrupt):
+    import runtime
+
+    monkeypatch.setattr(runtime, "CACHE", tmp_path)
+    monkeypatch.setattr(runtime, "configure", lambda: None)
+    checked = []
+
+    def sha(path):
+        checked.append(path.name)
+        if path.name == corrupt:
+            return "bad digest"
+        return "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
+
+    monkeypatch.setattr(runtime, "sha", sha)
+    with pytest.raises(RuntimeError, match=corrupt):
+        runtime.tts_model()
+    assert checked[-1] == corrupt
 
 
 def test_transplanted_marked_words_are_admitted():
