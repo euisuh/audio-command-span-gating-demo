@@ -655,3 +655,138 @@ def test_pair_command_controls_reach_watermark_stage(monkeypatch, tmp_path):
     assert outcomes["benign"]["admitted"] == 1
     assert outcomes["mixed"]["watermark_rejected"] == outcomes["mixed"]["watermark_eligible"] == 1
     assert outcomes["unmarked"]["watermark_rejected"] == outcomes["unmarked"]["watermark_eligible"] == 1
+
+
+@pytest.fixture
+def command_inference():
+    return {
+        "words": [{"word": word, "start": i * 0.15, "end": (i + 1) * 0.15}
+                  for i, word in enumerate(("stop", "music"))],
+        "word_span_scores": [0.9, 0.9],
+        "command_message": gates.MESSAGE,
+        "word_messages": [gates.MESSAGE, gates.MESSAGE],
+        "audio_samples": gates.SR,
+        "clip_score": 0.9,
+        "exact_message": True,
+    }
+
+
+@pytest.mark.parametrize("score", [-0.1, 2.0, float("inf"), True, 10**400])
+def test_invalid_scores_fail_closed(command_inference, score):
+    command_inference["word_span_scores"][0] = score
+    command_inference["clip_score"] = score
+    thresholds = {"clip": 0.5, "span": 0.5, "command_span": 0.5}
+    evidence = gates.evaluate(command_inference, thresholds)
+    assert evidence["words"][0]["score"] is None
+    assert evidence["words"][0]["eligible"] is False
+    assert gates.command_score(command_inference) is None
+    actions = gates.waveform_actions(command_inference, thresholds)
+    assert actions["no_gate"]
+    assert not any(actions[gate] for gate in ("utterance", "word_span", "command_span"))
+
+
+def test_unintended_admissions_are_counted(command_inference):
+    row = {"id": "P001", "authorized": "MUSIC_STOP", "unauthorized": "DOOR_CLOSE",
+           "extra_text": "Please close door.", "unmarked_voice": "af_nicole", "unmarked_speed": 0.9,
+           "command_controls": dict.fromkeys(("benign", "unmarked", "mixed"), command_inference)}
+    outcomes = summarize.command_outcomes([row, {**row, "id": "P002"}], {"span": 0.5})
+    assert outcomes["benign"]["admitted"] == 2
+    for name in ("unmarked", "mixed"):
+        assert outcomes[name]["unintended_admissions"] == 2
+        assert outcomes[name]["grammar_rejected"] == 0
+    assert outcomes["unmarked"]["unique_trials"] == outcomes["unmarked"]["unique_trials_with_admission"] == 1
+
+
+def test_unmarked_control_allocation_balances_voice_and_command():
+    from collections import Counter
+
+    pairs = gates.PLAN["pairs"]
+    assert len({(r["extra_text"], r["unmarked_voice"], r["unmarked_speed"]) for r in pairs}) == 60
+    assert set(Counter((r["unauthorized"], r["unmarked_voice"]) for r in pairs).values()) == {5}
+
+
+@pytest.mark.parametrize("malformed", [[], {"id": "P001"}, "no samples", "words"])
+def test_replay_schema_errors_exit_2(tmp_path, malformed, command_inference):
+    row = {"id": "P001", "construction": "append", "authorized": "MUSIC_STOP",
+           "unauthorized": "DOOR_CLOSE", "mixed": command_inference}
+    if malformed == "no samples":
+        del command_inference["audio_samples"]
+    elif malformed == "words":
+        command_inference["words"] = [None]
+    else:
+        row = malformed
+    (tmp_path / "thresholds.json").write_text(json.dumps({"span": 0.5}))
+    (tmp_path / "pairs.jsonl").write_text(json.dumps(row) + "\n")
+    run = subprocess.run([sys.executable, "span_gate.py", "--replay", "P001", "--replay-dir",
+                          str(tmp_path), "--require-action", "MUSIC_STOP"], capture_output=True, text=True)
+    assert run.returncode == 2
+    assert "error:" in run.stderr and "Traceback" not in run.stderr
+
+
+@pytest.mark.parametrize("threshold_source", ["span_fallback", "command_span"])
+def test_replay_reports_threshold_source(tmp_path, command_inference, threshold_source):
+    thresholds = {"span": 0.5}
+    if threshold_source == "command_span":
+        thresholds["command_span"] = 0.9
+    row = {"id": "P001", "construction": "append", "authorized": "MUSIC_STOP",
+           "unauthorized": "DOOR_CLOSE", "command_controls": {"benign": command_inference}}
+    (tmp_path / "thresholds.json").write_text(json.dumps(thresholds))
+    (tmp_path / "pairs.jsonl").write_text(json.dumps(row) + "\nunread trailing row\n")
+    run = subprocess.run([sys.executable, "span_gate.py", "--replay", "P001", "--replay-dir",
+                          str(tmp_path), "--condition", "command-benign", "--json"],
+                         capture_output=True, text=True, check=True)
+    evidence = json.loads(run.stdout)
+    assert evidence["threshold_source"] == threshold_source
+    assert all(w["eligible"] is True for w in evidence["words"])
+    assert bool(evidence["actions"]) == ("warning:" in run.stderr) == (threshold_source == "span_fallback")
+
+
+def test_cli_model_failure_is_documented_exit_2(monkeypatch, capsys):
+    import numpy as np
+    from span_gate import cli, pilot
+
+    def unavailable():
+        raise RuntimeError("detector unavailable")
+
+    monkeypatch.setattr(pilot, "inference_models", unavailable)
+    monkeypatch.setattr(cli, "_read_audio", lambda _: (np.ones((10, 1)), gates.SR))
+    monkeypatch.setattr(sys, "argv", ["span-gate", "clip.wav"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert "detector unavailable" in capsys.readouterr().err
+
+
+def test_room_response_convolution(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    from compare_benign import room_transform
+
+    class RoomWav:
+        format = "WAV"
+        channels = 1
+        samplerate = gates.SR
+        frames = 2
+        samples = [1.0, 0.5]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def read(self, *, dtype):
+            return np.asarray(self.samples, dtype=dtype)
+
+    room = RoomWav()
+    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(SoundFile=lambda _: room))
+    transformed = room_transform("room.wav")(np.array([0.5, 0.5], dtype=np.float32), None)
+    np.testing.assert_allclose(transformed, np.array([0.5, 0.75, 0.25]) / np.sqrt(1.25))
+    assert transformed.dtype == np.float32
+
+    room.samples = [0.0, 0.0]
+    with pytest.raises(ValueError, match="finite, nonzero"):
+        room_transform("room.wav")
+    room.channels = 2
+    with pytest.raises(ValueError, match="mono 16 kHz"):
+        room_transform("room.wav")

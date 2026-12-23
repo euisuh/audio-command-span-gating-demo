@@ -10,12 +10,13 @@ import hashlib
 import hmac
 import json
 import re
-from . import resource
 from threading import Lock
 
 import numpy as np
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from . import resource
 
 SR = 16000
 MIN_SPAN = 1280  # samples (80 ms): shorter spans are not sent to the detector and count as undecodable
@@ -91,7 +92,7 @@ def command_score(inference):
     if command_bounds(audio_sample_count(inference), words, command) is None:
         return None
     selected = [scores[i] for i in command["word_indices"]]
-    return float(min(selected)) if all(map(finite_number, selected)) else None
+    return float(min(selected)) if all(map(valid_score, selected)) else None
 
 
 def audio_sample_count(inference, legacy=False):
@@ -102,8 +103,12 @@ def audio_sample_count(inference, legacy=False):
 
 
 def finite_number(value):
-    return (isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool)
-            and bool(np.isfinite(value)))
+    return (isinstance(value, (int, np.integer)) and not isinstance(value, bool)
+            or isinstance(value, (float, np.floating)) and bool(np.isfinite(value)))
+
+
+def valid_score(value):
+    return finite_number(value) and bool(0 <= value <= 1)
 
 
 def validate_thresholds(thresholds, *, require_clip=False):
@@ -180,15 +185,60 @@ def admitted_words(inference, thresholds, legacy=False, message=MESSAGE):
         if not legacy:
             span = word_bounds(samples, word, pad=0)
             eligible = span is not None and span[1] - span[0] >= MIN_SPAN
-        admitted.append(eligible and message_matches(decoded, message) and finite_number(score)
+        admitted.append(eligible and message_matches(decoded, message) and valid_score(score)
                         and bool(score > thresholds["span"]))
     return admitted
+
+
+def evaluate(inference, thresholds, *, required_action=None, message=None):
+    """Evaluate trusted inference for one affirmative command."""
+    if required_action is not None and required_action not in PATTERNS:
+        raise ValueError(f"unknown action {required_action!r}")
+    validate_thresholds(thresholds)
+    expected = MESSAGE if message is None else message
+    if not valid_message(expected):
+        raise ValueError("enrollment must contain exactly 16 integer bits")
+    words = inference["words"]
+    recognized = affirmative_command(words)
+    span = command_bounds(audio_sample_count(inference), words, recognized)
+    mode = "per-word"
+    if "command_message" in inference:
+        mode = "command-span"
+        indices = recognized["word_indices"] if recognized else []
+        decoded = inference["command_message"]
+        message_ok = message_matches(decoded, expected) if decoded is not None else None
+        threshold_source = "command_span" if "command_span" in thresholds else "span_fallback"
+        threshold = thresholds["command_span"] if threshold_source == "command_span" else thresholds["span"]
+        rows = gate_table({**inference, "word_messages": None}, thresholds, message=expected)
+        for i, row in enumerate(rows):
+            if i not in indices:
+                row["admitted"] = None
+                continue
+            row["message_ok"] = message_ok
+            row["eligible"] = span is not None and row["message_ok"] is True and row["score"] is not None
+            row["admitted"] = row["eligible"] and row["score"] > threshold
+    else:
+        rows = gate_table(inference, thresholds, message=expected)
+    actions = [recognized] if span and all(rows[i]["admitted"] for i in recognized["word_indices"]) else []
+    evidence = {"mode": mode, "words": rows, "actions": actions}
+    if mode == "command-span":
+        evidence.update(command=recognized, timing_valid=span is not None, threshold=threshold,
+                        threshold_source=threshold_source)
+    evidence["required_action"] = required_action
+    if required_action is not None:
+        evidence["allowed"] = any(a["action"] == required_action for a in evidence["actions"])
+        evidence["reason"] = None
+        if not evidence["allowed"]:
+            evidence["reason"] = ("word_evidence_rejected" if recognized and recognized["action"] == required_action
+                                  else "action_not_recognized")
+    return evidence
 
 
 def waveform_actions(inference, thresholds, legacy=False):
     validate_thresholds(thresholds, require_clip=True)
     words = inference["words"]
-    clip = inference["exact_message"] and inference["clip_score"] > thresholds["clip"]
+    score = inference["clip_score"]
+    clip = inference["exact_message"] and valid_score(score) and score > thresholds["clip"]
     actions = {
         "no_gate": matches(words, [True] * len(words)),
         "utterance": matches(words, [clip] * len(words)),
@@ -196,8 +246,6 @@ def waveform_actions(inference, thresholds, legacy=False):
     }
 
     if "command_message" in inference:
-        from .cli import evaluate
-
         actions["command_span"] = evaluate(inference, thresholds)["actions"]
     return actions
 
@@ -210,8 +258,10 @@ def gate_table(inference, thresholds, legacy=False, message=MESSAGE):
     for i, (word, score) in enumerate(zip(inference["words"], inference["word_span_scores"])):
         row = {"word": word["word"].strip(), "message_ok": None if messages is None else message_matches(messages[i], message),
                "admitted": admitted[i]}
-        for key, value in (("start", word.get("start")), ("end", word.get("end")), ("score", score)):
-            row[key] = float(value) if finite_number(value) else None
+        for key in ("start", "end"):
+            value = word.get(key)
+            row[key] = float(value) if finite_number(value) and abs(value) <= np.finfo(float).max else None
+        row["score"] = float(score) if valid_score(score) else None
         rows.append(row)
     return rows
 

@@ -35,6 +35,8 @@ def allocation():
             "unauthorized": other[i % 4],
             "command_text": f"Please {ACTIONS[auth[i % 6]]}.",
             "filler_text": FILLERS[i // 6],
+            "unmarked_voice": ["af_nicole", "am_michael", "bf_emma"][(i // 4) % 3],
+            "unmarked_speed": [0.9, 0.95, 1.0, 1.05, 1.1][i // 12],
             "extra_text": f"Please {ACTIONS[other[i % 4]]}.",
             "voice": ["af_bella", "am_adam"][i % 2],
             "extra_voice": ["af_nicole", "am_michael"][(i // 2) % 2],

@@ -3,7 +3,7 @@ from .runtime import (CACHE, ROOT, detect, dump, inference_models as inference_m
                      sha, synth, transcribe, tts_model)
 from .gates import *
 from . import gates
-from .cli import evaluate
+from .gates import evaluate
 import argparse
 import os
 import secrets
@@ -127,12 +127,13 @@ def run_nulls(tts, detector, asr, split, thresholds=None):
     return rows
 
 
-def command_controls(tts, generator, spec, marked_command, unmarked_command):
+def command_controls(tts, generator, spec, marked_command):
     # The polite prefix preserves live grammar while the command words are unmarked.
     voice, speed = spec["extra_voice"], spec["speed"]
     prefix = mark(generator, synth(tts, "Please", voice, speed))
     words = synth(tts, PLAN["actions"][spec["unauthorized"]] + ".", voice, speed)
-    return {"benign": marked_command, "unmarked": unmarked_command,
+    unmarked = synth(tts, spec["extra_text"], spec["unmarked_voice"], spec["unmarked_speed"])
+    return {"benign": marked_command, "unmarked": unmarked,
             "mixed": np.concatenate([prefix, words])}
 
 
@@ -209,7 +210,7 @@ def run_pairs(tts, generator, detector, asr, thresholds, limit):
             inference["signed_asr_reused_identical_benign"] = reused
             inference["signed_reconstructed_sha256"] = hashlib.sha256(recovered.tobytes()).hexdigest()
         controls = {}
-        for name, audio in command_controls(tts, generator, spec, c0, extra).items():
+        for name, audio in command_controls(tts, generator, spec, c0).items():
             control_name = f"{ident}-command-{name}"
             inference, _ = infer(detector, asr, audio, control_name, command_span=True)
             controls[name] = {**audio_file(control_name, audio), **inference}

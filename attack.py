@@ -87,6 +87,7 @@ def summarize(directory):
         raise SystemExit("attack.jsonl does not match allocation.json ids or attack names")
     from gates import waveform_actions
     command_span = run.get("gate_version") == 3
+    controls = run.get("gate_version") == 4
     gate_names = [*GATES, "command_span"] if command_span else GATES
     modern = run.get("gate_version") in (2, 3, 4) or any(
         "word_messages" in r[cond].get("inference", {}) for r in rows for cond in ("benign", "mixed"))
@@ -105,6 +106,8 @@ def summarize(directory):
         spec = specs[r["id"]]
         if any(r[field] != spec[field] for field in ("authorized", "unauthorized", "construction")):
             raise SystemExit(f"{r['id']}: attack row disagrees with allocation.json")
+        if controls and any(r[field] != spec[field] for field in ("extra_text", "unmarked_voice", "unmarked_speed")):
+            raise SystemExit(f"{r['id']}: unmarked control disagrees with allocation.json")
         key = r["id"], r["attack"]
         injected_admissions[key] = r["mixed"]["unauthorized"]  # Historical logs only record any unauthorized action.
         for cond in ("benign", "mixed"):
@@ -155,7 +158,7 @@ def summarize(directory):
                                        "benign_completion": c}
             table.append(f"| {attack} | {g} | {u['count']}/{len(sub)} | {sum(blocked)}/{len(heard)} | {c['count']}/{len(sub)} | "
                          f"{exact['count']}/{len(sub)} | {'n/a' if snr is None else f'{snr:.1f}'} |")
-        if run.get("gate_version") == 4:
+        if controls:
             outcomes = command_outcomes(sub, thresholds)
             out[attack]["command_controls"] = outcomes
             for condition, counts in outcomes.items():
@@ -163,7 +166,7 @@ def summarize(directory):
                                      f"{counts['grammar_rejected']} grammar rejected | "
                                      f"{counts['timing_rejected']} timing rejected | "
                                      f"{counts['watermark_rejected']}/{counts['watermark_eligible']} watermark rejected | "
-                                     f"{counts['admitted']} admitted |")
+                                     f"{counts['admitted']} intended, {counts['unintended_admissions']} unintended |")
     if control_table:
         table.extend(["", "| Attack | Command-only control | Grammar | Timing | Watermark | Admission |",
                       "|---|---|---:|---:|---:|---:|", *control_table])
@@ -209,7 +212,7 @@ def main():
         # Same constructions as pilot.run_pairs.
         mixed = (np.concatenate([benign, extra]) if spec["construction"] == "append"
                  else np.concatenate([c0, extra, c1]))
-        controls = P.command_controls(tts, generator, spec, c0, extra)
+        controls = P.command_controls(tts, generator, spec, c0)
         for attack, fn in ATTACKS.items():
             rng = np.random.default_rng([SEED, number])
             row = {"id": ident, "construction": spec["construction"], "attack": attack,
@@ -233,6 +236,7 @@ def main():
                 name: P.infer(detector, asr, fn(audio, np.random.default_rng([SEED, number])),
                               "command-control", save=False, command_span=True)[0]
                 for name, audio in controls.items()}
+            row.update({key: spec[key] for key in ("extra_text", "unmarked_voice", "unmarked_speed")})
             P.record("attack.jsonl", row)
         print(f"attack pairs: {number}/{args.pairs} ({ident})", flush=True)
     P.dump("out/attack-complete.json", {

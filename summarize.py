@@ -110,13 +110,21 @@ def command_outcomes(rows, thresholds):
 
     outcomes = {}
     for condition, target in (("benign", "authorized"), ("unmarked", "unauthorized"), ("mixed", "unauthorized")):
-        counts = dict.fromkeys(("grammar_rejected", "timing_rejected", "watermark_rejected", "admitted"), 0)
+        counts = dict.fromkeys(("grammar_rejected", "timing_rejected", "watermark_rejected",
+                                "admitted", "unintended_admissions"), 0)
+        unique_unmarked = {}
         for row in rows:
             inference = row["command_controls"][condition]
             if "command_message" not in inference:
                 raise SystemExit(f"{row['id']} {condition}: missing command control decode")
             evidence = evaluate(inference, thresholds, required_action=row[target])
-            if evidence["reason"] == "action_not_recognized":
+            if condition == "unmarked":
+                config = (row["extra_text"], row.get("unmarked_voice", row.get("extra_voice")),
+                          row.get("unmarked_speed", row.get("speed")))
+                unique_unmarked[config] = unique_unmarked.get(config, False) or bool(evidence["actions"])
+            if evidence["actions"] and not evidence["allowed"]:
+                counts["unintended_admissions"] += 1
+            elif evidence["reason"] == "action_not_recognized":
                 counts["grammar_rejected"] += 1
             elif not evidence["timing_valid"]:
                 counts["timing_rejected"] += 1
@@ -128,6 +136,9 @@ def command_outcomes(rows, thresholds):
         outcomes[condition] = {**counts, "watermark_eligible": eligible,
                                "watermark_rejection_rate": (counts["watermark_rejected"] / eligible
                                                             if eligible else None)}
+        if condition == "unmarked":
+            outcomes[condition]["unique_trials"] = len(unique_unmarked)
+            outcomes[condition]["unique_trials_with_admission"] = sum(unique_unmarked.values())
     return outcomes
 
 
@@ -179,8 +190,10 @@ def main():
 
     specs = {spec["id"]: spec for spec in plan["pairs"]}
     for r in rows:
+        spec = specs[r["id"]]
+        if controls and any(r[field] != spec[field] for field in ("extra_text", "unmarked_voice", "unmarked_speed")):
+            raise SystemExit(f"{r['id']}: unmarked control disagrees with allocation.json")
         for cond in ("benign", "mixed"):
-            spec = specs[r["id"]]
             label = f"{r['id']} {cond}"
             for field in ("authorized", "unauthorized", "construction"):
                 if r[field] != spec[field]:
@@ -246,8 +259,11 @@ def main():
         for kind, entry in result["strata"].items():
             entry["command_controls"] = command_outcomes([r for r in rows if r["construction"] == kind], thresholds)
     if (command_span or controls) and cal:
+        scores = [gates.command_score(r["command_only"]) or 0.0 for r in cal]
+        if controls and full and thresholds["command_span"] != sorted(scores)[98]:
+            raise SystemExit("command_span cutoff disagrees with the calibration scores")
         result["calibration_score_command_span_fpr"] = binomial([
-            (gates.command_score(r["command_only"]) or 0.0) > thresholds["command_span"] for r in cal])
+            score > thresholds["command_span"] for score in scores])
     errors = [[b["error_ms"] for b in r["boundary_errors"] if b["error_ms"] is not None]
               for r in rows]
     result["boundary_mean_error_ms"] = clustered_ratio([sum(e) for e in errors], [len(e) for e in errors])

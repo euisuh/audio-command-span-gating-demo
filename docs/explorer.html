@@ -128,9 +128,9 @@ function updatePreview() {
   }
   const cutoff = threshold.valueAsNumber;
   const command = evidence.command;
-  const allowed = evidence.timing_valid && command.word_indices.every(i => {
+  const allowed = command && command.word_indices.every(i => {
     const word = evidence.words[i];
-    return word.message_ok === true && word.score !== null && word.score > cutoff;
+    return word.eligible === true && word.score > cutoff;
   });
   projected.textContent = !command ? "No complete command"
       : !evidence.timing_valid ? "Command timing rejected"
@@ -157,7 +157,8 @@ report.onchange = async () => {
         && command.word_indices.every(i => Number.isInteger(i) && i >= 0 && i < data.words.length);
     preview.hidden = !(data.mode === "command-span" && Number.isFinite(data.threshold)
         && data.threshold >= 0 && data.threshold <= 1 && typeof data.timing_valid === "boolean"
-        && (validCommand || (command === null && !data.timing_valid)));
+        && (validCommand && command.word_indices.every(i => typeof data.words[i].eligible === "boolean")
+            || (command === null && !data.timing_valid)));
     threshold.value = data.threshold;
     updatePreview();
     if (download.href) URL.revokeObjectURL(download.href);

@@ -5,55 +5,15 @@ for live audio. Replay can display benchmark evidence or enforce the live gramma
 """
 import argparse
 import json
+import sys
 from pathlib import Path
+
+from .gates import evaluate as evaluate
 
 
 MAX_SECONDS = 120
 MAX_SAMPLE_RATE = 48000
 MAX_FRAMES = MAX_SECONDS * MAX_SAMPLE_RATE
-
-
-def evaluate(inference, thresholds, *, required_action=None, message=None):
-    """Evaluate trusted inference for one affirmative command."""
-    from .gates import (MESSAGE, PATTERNS, affirmative_command, audio_sample_count,
-                       command_bounds, gate_table, message_matches, validate_thresholds)
-
-    if required_action is not None and required_action not in PATTERNS:
-        raise ValueError(f"unknown action {required_action!r}")
-    validate_thresholds(thresholds)
-    expected = MESSAGE if message is None else message
-    words = inference["words"]
-    recognized = affirmative_command(words)
-    span = command_bounds(audio_sample_count(inference), words, recognized)
-    mode = "per-word"
-    if "command_message" in inference:
-        mode = "command-span"
-        indices = recognized["word_indices"] if recognized else []
-        decoded = inference["command_message"]
-        threshold = thresholds.get("command_span", thresholds["span"])
-        rows = gate_table({**inference, "word_messages": None}, thresholds, message=expected)
-        for i, row in enumerate(rows):
-            if i not in indices:
-                row["admitted"] = None
-                continue
-            score = row["score"]
-            row["message_ok"] = message_matches(decoded, expected) if decoded is not None else None
-            row["admitted"] = (span is not None and message_matches(decoded, expected) and score is not None
-                               and score > threshold)
-    else:
-        rows = gate_table(inference, thresholds, message=expected)
-    actions = [recognized] if span and all(rows[i]["admitted"] for i in recognized["word_indices"]) else []
-    evidence = {"mode": mode, "words": rows, "actions": actions}
-    if mode == "command-span":
-        evidence.update(command=recognized, timing_valid=span is not None, threshold=threshold)
-    evidence["required_action"] = required_action
-    if required_action is not None:
-        evidence["allowed"] = any(a["action"] == required_action for a in evidence["actions"])
-        evidence["reason"] = None
-        if not evidence["allowed"]:
-            evidence["reason"] = ("word_evidence_rejected" if recognized and recognized["action"] == required_action
-                                  else "action_not_recognized")
-    return evidence
 
 
 def gate_evidence(inference, thresholds, legacy):
@@ -118,7 +78,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("audio", type=Path, nargs="?")
     ap.add_argument("--replay", metavar="ID", help="print the gate table for a shipped pair, e.g. P022 (no models)")
-    ap.add_argument("--condition", choices=["benign", "mixed"], default="mixed", help="with --replay")
+    ap.add_argument("--condition",
+                    choices=["benign", "mixed", "command-benign", "command-mixed", "command-unmarked"],
+                    default="mixed", help="with --replay (command controls require version 4 results)")
     ap.add_argument("--replay-dir", type=Path,
                     help="directory containing pairs.jsonl and thresholds.json")
     ap.add_argument("--synth", metavar="ID", help="synthesize and gate the benign clip for an allocation ID")
@@ -138,39 +100,63 @@ def main():
         validate_thresholds(thresholds)
     except (OSError, ValueError) as exc:
         ap.error(str(exc))
-    if args.replay:
-        try:
-            rows = [json.loads(x) for x in replay_file("pairs.jsonl").read_text().splitlines()]
-        except (OSError, ValueError) as exc:
-            ap.error(str(exc))
-        row = next((r for r in rows if r["id"] == args.replay), None)
-        if row is None:
-            ap.error(f"unknown pair id {args.replay}")
-        metadata = {key: row[key] for key in ("id", "construction", "authorized", "unauthorized")}
-        metadata["condition"] = args.condition
-        inference = row[args.condition]
-        legacy = "word_messages" not in inference
-        if "command_message" in inference or (args.require_action and not legacy):
-            evidence = evaluate(inference, thresholds, required_action=args.require_action)
+    try:
+        if args.replay:
+            with replay_file("pairs.jsonl").open(encoding="utf-8") as stream:
+                for line in stream:
+                    row = json.loads(line)
+                    if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+                        raise ValueError("invalid replay row: expected an object with a string id")
+                    if row["id"] == args.replay:
+                        break
+                else:
+                    raise ValueError(f"unknown pair id {args.replay}")
+            metadata = {key: row[key] for key in ("id", "construction", "authorized", "unauthorized")}
+            if not all(isinstance(value, str) for value in metadata.values()):
+                raise ValueError("invalid replay metadata")
+            metadata["condition"] = args.condition
+            if args.condition.startswith("command-"):
+                controls = row.get("command_controls")
+                if not isinstance(controls, dict):
+                    raise ValueError("replay row has no command controls")
+                inference = controls[args.condition.removeprefix("command-")]
+            else:
+                inference = row[args.condition]
+            if not isinstance(inference, dict):
+                raise ValueError("invalid replay inference: expected an object")
+            if not isinstance(inference.get("words"), list) or not all(
+                isinstance(word, dict) and isinstance(word.get("word"), str) for word in inference["words"]
+            ) or not isinstance(inference.get("word_span_scores"), list):
+                raise ValueError("invalid replay inference: expected word and score lists")
+            if args.condition.startswith("command-") and "command_message" not in inference:
+                raise ValueError("invalid replay inference: missing command_message")
+            if "word_messages" in inference and not isinstance(inference["word_messages"], list):
+                raise ValueError("invalid replay inference: expected a word_messages list")
+            legacy = "word_messages" not in inference and "command_message" not in inference
+            if legacy and type(inference.get("exact_message")) is not bool:
+                raise ValueError("invalid replay inference: expected boolean exact_message")
+            if "command_message" in inference or (args.require_action and not legacy):
+                evidence = evaluate(inference, thresholds, required_action=args.require_action)
+            else:
+                evidence = gate_evidence(inference, thresholds, legacy)
         else:
-            evidence = gate_evidence(inference, thresholds, legacy)
-    elif args.synth:
-        from .gates import PLAN
+            metadata = {}
+            if args.synth:
+                from .gates import PLAN
 
-        spec = next((r for r in PLAN["pairs"] if r["id"] == args.synth), None)
-        if spec is None:
-            ap.error(f"unknown pair id {args.synth}")
-        inference = infer_synthetic(spec)
-        metadata = {key: spec[key] for key in ("id", "construction", "authorized", "unauthorized")}
-        metadata["condition"] = "benign"
-        evidence = evaluate(inference, thresholds, required_action=args.require_action)
-    else:
-        try:
-            inference = infer_clip(args.audio)
-        except ValueError as exc:
-            ap.error(str(exc))
-        metadata = {}
-        evidence = evaluate(inference, thresholds, required_action=args.require_action)
+                spec = next((r for r in PLAN["pairs"] if r["id"] == args.synth), None)
+                if spec is None:
+                    raise ValueError(f"unknown pair id {args.synth}")
+                inference = infer_synthetic(spec)
+                metadata = {key: spec[key] for key in ("id", "construction", "authorized", "unauthorized")}
+                metadata["condition"] = "benign"
+            else:
+                inference = infer_clip(args.audio)
+            evidence = evaluate(inference, thresholds, required_action=args.require_action)
+    except (ValueError, KeyError, RuntimeError, OSError, ImportError) as exc:
+        ap.error(str(exc))
+    if evidence.get("threshold_source") == "span_fallback":
+        print("warning: command_span cutoff missing; using historical span cutoff", file=sys.stderr)
     actions = show(evidence, args.json, metadata)
     if args.require_action is not None and (evidence["mode"] == "legacy"
                                             or not any(a["action"] == args.require_action for a in actions)):
