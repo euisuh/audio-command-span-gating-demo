@@ -87,9 +87,9 @@ def summarize(directory):
         raise SystemExit("attack.jsonl does not match allocation.json ids or attack names")
     from gates import waveform_actions
     command_span = run.get("gate_version") == 3
-    controls = run.get("gate_version") == 4
+    controls = run.get("gate_version") in (4, 5)
     gate_names = [*GATES, "command_span"] if command_span else GATES
-    modern = run.get("gate_version") in (2, 3, 4) or any(
+    modern = run.get("gate_version") in (2, 3, 4, 5) or any(
         "word_messages" in r[cond].get("inference", {}) for r in rows for cond in ("benign", "mixed"))
     threshold_path = directory / "attack-thresholds.json"
     if not threshold_path.exists():
@@ -251,7 +251,7 @@ def main():
         print(f"attack pairs: {number}/{args.pairs} ({ident})", flush=True)
     P.dump("out/attack-complete.json", {
         "finished_at": P.now(), "pairs": args.pairs, "elapsed_seconds": P.time.perf_counter() - started,
-        "attacks": list(ATTACKS), "gate_version": 4, "thresholds_sha256": sha(P.OUT / "attack-thresholds.json"),
+        "attacks": list(ATTACKS), "gate_version": 5, "thresholds_sha256": sha(P.OUT / "attack-thresholds.json"),
         "allocation_sha256": sha(ROOT / "allocation.json"),
         "ffmpeg": subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True).stdout.splitlines()[0]})
     print("COMPLETE", flush=True)

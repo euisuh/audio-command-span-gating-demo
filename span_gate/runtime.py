@@ -137,12 +137,12 @@ def inference_models():
     return detector, asr
 
 
-def mark(generator, audio):
+def mark(generator, audio, message=None):
     import torch
 
     wav = torch.from_numpy(audio.copy())[None, None]
     with torch.inference_mode():
-        residual = generator.get_watermark(wav, message=torch.tensor([MESSAGE]))
+        residual = generator.get_watermark(wav, message=torch.tensor([MESSAGE if message is None else message]))
     return (wav + residual)[0, 0].numpy().copy()
 
 

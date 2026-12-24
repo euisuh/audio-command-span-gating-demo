@@ -281,6 +281,11 @@ def main():
             raise SystemExit("command_span cutoff disagrees with the calibration scores")
         result["calibration_score_command_span_fpr"] = binomial([
             score > thresholds["command_span"] for score in scores])
+        if all("prefix_control" in r for r in cal):
+            result["calibration_score_prefix_control_fpr"] = binomial([
+                (gates.command_score(r["prefix_control"]) or 0.0) > thresholds["command_span"] for r in cal])
+    if not gates.has_prefix_rule(thresholds):
+        result["thresholds_predate_prefix_rule"] = True
     errors = [[b["error_ms"] for b in r["boundary_errors"] if b["error_ms"] is not None]
               for r in rows]
     result["boundary_mean_error_ms"] = clustered_ratio([sum(e) for e in errors], [len(e) for e in errors])

@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from .gates import evaluate as evaluate
+from .gates import evaluate as evaluate, has_prefix_rule
 
 
 MAX_SECONDS = 120
@@ -89,6 +89,9 @@ def main():
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require-action", metavar="ACTION", choices=sorted(PATTERNS),
                     help="exit 3 if the action lacks admitted word indices (live or modern replay)")
+    ap.add_argument("--session-id", metavar="ID",
+                    help="require the per-session message derived from env SPAN_GATE_SESSION_KEY and this ID "
+                         "(live clips only); without it any genuine marked recording is admitted")
     args = ap.parse_args()
     if args.unmarked and not args.synth:
         ap.error("--unmarked requires --synth")
@@ -103,6 +106,11 @@ def main():
         calibrated = resource("results/v4/thresholds.json")
         if calibrated.is_file():
             threshold_file = calibrated
+    message = None
+    if args.session_id is not None:
+        if args.replay:
+            ap.error("--session-id applies to live clips and --synth, not --replay")
+        message = _session_message(args.session_id)
     try:
         thresholds = json.loads((threshold_file or replay_file("thresholds.json")).read_text())
         validate_thresholds(thresholds)
@@ -155,17 +163,17 @@ def main():
                 spec = next((r for r in PLAN["pairs"] if r["id"] == args.synth), None)
                 if spec is None:
                     raise ValueError(f"unknown pair id {args.synth}")
-                inference = infer_synthetic(spec, mark=not args.unmarked)
+                inference = infer_synthetic(spec, mark=not args.unmarked, message=message)
                 metadata = {key: spec[key] for key in ("id", "construction", "authorized", "unauthorized")}
                 metadata["condition"] = "unmarked" if args.unmarked else "benign"
             else:
                 inference = infer_clip(args.audio)
-            evidence = evaluate(inference, thresholds, required_action=args.require_action)
+            evidence = evaluate(inference, thresholds, required_action=args.require_action, message=message)
     except (ValueError, KeyError, RuntimeError, OSError, ImportError) as exc:
         ap.error(str(exc))
     if evidence.get("threshold_source") == "span_fallback":
         print("warning: command_span cutoff missing; using historical span cutoff", file=sys.stderr)
-    if "marked-prefix" not in str(thresholds.get("rule", "")):
+    if evidence["mode"] == "command-span" and not has_prefix_rule(thresholds):
         print("warning: thresholds predate the marked-prefix calibration rule; they admit a large share of "
               "marked-please + unmarked-command clips (see README)", file=sys.stderr)
     actions = show(evidence, args.json, metadata)
@@ -192,23 +200,41 @@ def infer_clip(path):
     return inference
 
 
-def gate_action(path, action, thresholds=None):
+def _session_message(session_id):
+    import os
+    from .gates import session_message
+
+    key = os.environ.get("SPAN_GATE_SESSION_KEY")
+    if not key:
+        raise SystemExit("--session-id needs the secret in env SPAN_GATE_SESSION_KEY")
+    return session_message(key.encode(), session_id)
+
+
+def gate_action(path, action, thresholds=None, *, message=None, allow_legacy_thresholds=False):
     """Tool-call entry point: True only if the clip at `path` carries a complete, watermarked `action`.
-    Any error raises, so callers should treat an exception as "do not act"."""
+    Any error raises, so callers should treat an exception as "do not act".
+
+    Thresholds without the marked-prefix rule admit many marked-"please" + unmarked-command clips, so they
+    raise unless `allow_legacy_thresholds=True`; the shipped v4 default is such a file. Pass your own
+    calibrated `thresholds`. Without `message=session_message(secret, session_id)` the fixed enrollment
+    message is checked, so any recording of a genuine marked command is admitted (no freshness)."""
     from . import resource
     from .gates import evaluate as _evaluate
     if thresholds is None:
         thresholds = json.loads(resource("results/v4/thresholds.json").read_text())
-    return _evaluate(infer_clip(path), thresholds, required_action=action)["allowed"]
+    if not has_prefix_rule(thresholds) and not allow_legacy_thresholds:
+        raise ValueError("thresholds lack the marked-prefix calibration rule; recalibrate, "
+                         "or pass allow_legacy_thresholds=True to accept the boundary-leak risk")
+    return _evaluate(infer_clip(path), thresholds, required_action=action, message=message)["allowed"]
 
 
-def infer_synthetic(spec, mark=True):
+def infer_synthetic(spec, mark=True, message=None):
     from . import pilot as P
 
     tts = P.tts_model()
     generator, detector, asr = P.models()
     audio = P.synth(tts, spec["command_text"], spec["voice"], spec["speed"])
-    inference, _ = P.infer(detector, asr, P.mark(generator, audio) if mark else audio, "span-gate", save=False,
+    inference, _ = P.infer(detector, asr, P.mark(generator, audio, message) if mark else audio, "span-gate", save=False,
                             command_span=True)
     return inference
 

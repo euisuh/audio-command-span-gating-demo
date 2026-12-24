@@ -759,11 +759,87 @@ def test_gate_action_wraps_infer_clip(monkeypatch, command_inference):
     from span_gate import cli
 
     monkeypatch.setattr(cli, "infer_clip", lambda path: command_inference)
-    thresholds = {"span": 0.5, "command_span": 0.5}
+    thresholds = {"span": 0.5, "command_span": 0.5, "rule": "max over unmarked and marked-prefix nulls"}
     allowed = span_gate.gate_action("x.wav", "MUSIC_STOP", thresholds)
     assert allowed is gates.evaluate(command_inference, thresholds, required_action="MUSIC_STOP")["allowed"]
     with pytest.raises(ValueError, match="unknown action"):
         span_gate.gate_action("x.wav", "NOPE", thresholds)
+
+
+def test_gate_action_rejects_legacy_thresholds_unless_allowed(monkeypatch, command_inference):
+    import span_gate
+    from span_gate import cli
+
+    monkeypatch.setattr(cli, "infer_clip", lambda path: command_inference)
+    legacy = {"span": 0.5, "command_span": 0.5, "rule": "strict > order statistic index 98 of 100 nulls"}
+    with pytest.raises(ValueError, match="marked-prefix"):
+        span_gate.gate_action("x.wav", "MUSIC_STOP", legacy)
+    with pytest.raises(ValueError, match="marked-prefix"):
+        span_gate.gate_action("x.wav", "MUSIC_STOP")  # the shipped v4 default predates the rule
+    assert span_gate.gate_action("x.wav", "MUSIC_STOP", legacy, allow_legacy_thresholds=True)
+
+
+def test_gate_action_session_message_rejects_fixed_message(monkeypatch, command_inference):
+    import span_gate
+    from span_gate import cli
+
+    monkeypatch.setattr(cli, "infer_clip", lambda path: command_inference)
+    thresholds = {"span": 0.5, "command_span": 0.5, "rule": "marked-prefix"}
+    fresh = gates.session_message(b"secret", "session-1")
+    assert fresh != gates.MESSAGE
+    assert span_gate.gate_action("x.wav", "MUSIC_STOP", thresholds)
+    assert not span_gate.gate_action("x.wav", "MUSIC_STOP", thresholds, message=fresh)  # replayed enrollment audio
+    keyed = {**command_inference, "command_message": fresh}
+    monkeypatch.setattr(cli, "infer_clip", lambda path: keyed)
+    assert span_gate.gate_action("x.wav", "MUSIC_STOP", thresholds, message=fresh)
+
+
+def _bleed_setup(monkeypatch, p_fn):
+    import numpy as np
+    import pilot
+    from span_gate import cli as span_gate
+
+    sr = gates.SR
+    words = [{"word": "Please", "start": 0.0, "end": 0.4}, {"word": "stop", "start": 0.4, "end": 0.8},
+             {"word": "music.", "start": 0.8, "end": 1.2}]
+    n = int(1.5 * sr)
+    monkeypatch.setattr(span_gate, "_read_audio", lambda path: (np.ones((n, 1), dtype="f4"), sr))
+    monkeypatch.setattr(pilot, "inference_models", lambda: (None, None))
+    monkeypatch.setattr(pilot, "transcribe", lambda asr, audio: words)
+    sizes = []
+
+    def detect(detector, audio):
+        sizes.append(len(audio))
+        return p_fn(np.arange(len(audio)) / sr, len(audio) == n), gates.MESSAGE if len(audio) == n else [0] * 16
+
+    monkeypatch.setattr(pilot, "detect", detect)
+    return span_gate.infer_clip("x.wav"), sizes, n
+
+
+def test_command_span_trims_bleed_and_declines(monkeypatch):
+    import numpy as np
+
+    # Marked "please" (p=1) bleeds 50 ms into the unmarked command; the trimmed decode sees no message.
+    inference, sizes, n = _bleed_setup(monkeypatch, lambda t, whole: np.where(t < 0.45, 1.0, 0.0) if whole
+                                       else np.zeros(len(t)))
+    assert sizes == [n, int(1.2 * gates.SR) - int(0.4 * gates.SR) - gates.TRIM_SAMPLES]  # lead edge only
+    scores = gates.command_word_scores(inference)
+    assert scores[1] < 0.01
+    thresholds = {"span": 0.5, "command_span": 0.5}
+    assert not gates.evaluate(inference, thresholds, required_action="MUSIC_STOP")["allowed"]
+
+
+def test_trimmed_scores_do_not_leak_into_per_word_scores(monkeypatch):
+    import numpy as np
+
+    # Low p only in the first 62 ms of "stop": untrimmed score is low, trimmed score is high.
+    def p_fn(t, whole):
+        return np.where((t >= 0.4) & (t < 0.4 + gates.TRIM_SAMPLES / gates.SR), 0.2, 1.0) if whole else np.ones(len(t))
+
+    inference, _, _ = _bleed_setup(monkeypatch, p_fn)
+    assert inference["word_span_scores"][1] < 0.5
+    assert inference["command_word_scores"][1] > 0.9
+    assert gates.command_word_scores(inference) is inference["command_word_scores"]
 
 
 def test_cli_model_failure_is_documented_exit_2(monkeypatch, capsys):

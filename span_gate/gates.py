@@ -84,9 +84,19 @@ def command_bounds(samples, words, command):
     return start, end
 
 
+def command_word_scores(inference):
+    """Scores for the command-span gate: command words rescored over the trimmed span when present."""
+    return inference.get("command_word_scores", inference["word_span_scores"])
+
+
+def has_prefix_rule(thresholds):
+    """True when thresholds were calibrated with the marked-prefix (boundary-leak) rule."""
+    return "marked-prefix" in str(thresholds.get("rule", ""))
+
+
 def command_score(inference):
     words = inference["words"]
-    scores = inference["word_span_scores"]
+    scores = command_word_scores(inference)
     if len(scores) != len(words):
         raise ValueError("word evidence lengths differ")
     command = affirmative_command(words)
@@ -205,6 +215,9 @@ def check_inference(inference):
         raise ValueError("inference needs list fields 'words' and 'word_span_scores'")
     if len(words) != len(scores):
         raise ValueError("word evidence lengths differ")
+    extra = inference.get("command_word_scores")
+    if extra is not None and (not isinstance(extra, list) or len(extra) != len(words)):
+        raise ValueError("command_word_scores must match words")
     if not all(isinstance(w, dict) and isinstance(w.get("word"), str) for w in words):
         raise ValueError("every word needs a string 'word'")
 
@@ -254,7 +267,8 @@ def evaluate(inference, thresholds, *, required_action=None, message=None):
         message_ok = message_matches(decoded, expected) if decoded is not None else None
         threshold_source = "command_span" if "command_span" in thresholds else "span_fallback"
         threshold = thresholds["command_span"] if threshold_source == "command_span" else thresholds["span"]
-        rows = gate_table({**inference, "word_messages": None}, thresholds, message=expected)
+        rows = gate_table({**inference, "word_messages": None, "word_span_scores": command_word_scores(inference)},
+                          thresholds, message=expected)
         for i, row in enumerate(rows):
             if i not in indices:
                 row["admitted"] = None

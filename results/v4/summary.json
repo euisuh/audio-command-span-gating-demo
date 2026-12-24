@@ -966,6 +966,7 @@
     ],
     "one_sided95_upper": 0.046559811453538935
   },
+  "thresholds_predate_prefix_rule": true,
   "boundary_mean_error_ms": {
     "estimate": 109.79722222222222,
     "ci95": [

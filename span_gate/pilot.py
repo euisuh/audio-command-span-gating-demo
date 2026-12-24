@@ -66,9 +66,12 @@ def infer(detector, asr, audio, name, save=True, *, command_span=False, per_word
         info["command_message"] = (detect(detector, audio[span[0]:span[1]])[1]
                                    if span else None)
         # Score the command words over the same trimmed span, not just decode them there.
+        # Kept apart from word_span_scores so the per-word gate never sees trimmed scores.
         if span and span != gates.command_bounds(len(audio), words, command):
+            trimmed = list(scores)
             for i in command["word_indices"]:
-                scores[i] = gates.word_score(p, words[i], clip=span)
+                trimmed[i] = gates.word_score(p, words[i], clip=span)
+            info["command_word_scores"] = trimmed
     if per_word is True or (per_word is None and not command_span):
         info["word_messages"] = gates.word_messages(lambda span: detect(detector, span)[1], audio, words)
     if save:
@@ -285,7 +288,8 @@ def main():
     gates.validate_thresholds(thresholds, require_clip=True)
     run_pairs(tts, generator, detector, asr, thresholds, args.pairs)
     dump("out/run-complete.json", {"finished_at": now(), "elapsed_seconds": time.perf_counter() - started,
-                                   "mode": mode, "gate_version": 5, "cache_bytes": resources(),
+                                   "mode": mode, "gate_version": 5, "thresholds_rule": thresholds.get("rule"),
+                                   "cache_bytes": resources(),
                                    "threshold_sha256": sha(OUT / "thresholds.json")})
     print("COMPLETE", flush=True)
 
