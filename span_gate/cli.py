@@ -86,6 +86,11 @@ def main():
     ap.add_argument("--synth", metavar="ID", help="synthesize and gate the benign clip for an allocation ID")
     ap.add_argument("--unmarked", action="store_true", help="with --synth: skip the watermark (expect a decline)")
     ap.add_argument("--thresholds", type=Path, help="override the replay directory threshold file")
+    ap.add_argument("--prefix-only", action="store_true",
+                    help="with --synth: mark only the polite prefix, leave the command unmarked (expect a decline)")
+    ap.add_argument("--allow-legacy-thresholds", action="store_true",
+                    help="accept thresholds without the marked-prefix calibration rule (they admit a large share "
+                         "of marked-please + unmarked-command clips); without it --require-action exits 2")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require-action", metavar="ACTION", choices=sorted(PATTERNS),
                     help="exit 3 if the action lacks admitted word indices (live or modern replay)")
@@ -93,13 +98,20 @@ def main():
                     help="require the per-session message derived from env SPAN_GATE_SESSION_KEY and this ID "
                          "(live clips only); without it any genuine marked recording is admitted")
     args = ap.parse_args()
-    if args.unmarked and not args.synth:
-        ap.error("--unmarked requires --synth")
+    if (args.unmarked or args.prefix_only) and not args.synth:
+        ap.error("--unmarked and --prefix-only require --synth")
+    if args.unmarked and args.prefix_only:
+        ap.error("--unmarked and --prefix-only are mutually exclusive")
+    # Inspection-only runs still print evidence for legacy files (with a warning); enforcement does not.
+    allow_legacy = args.allow_legacy_thresholds or args.require_action is None
     if sum(value is not None for value in (args.replay, args.synth, args.audio)) != 1:
         ap.error("give exactly one of a clip, --replay ID, or --synth ID")
 
     def replay_file(name):
-        return args.replay_dir / name if args.replay_dir is not None else resource(f"results/{name}")
+        if args.replay_dir is not None:
+            return args.replay_dir / name
+        # command controls only exist in v4+ results
+        return resource(f"results/{'v4/' if args.condition.startswith('command-') else ''}{name}")
 
     threshold_file = args.thresholds
     if threshold_file is None and not args.replay and args.replay_dir is None:
@@ -152,7 +164,8 @@ def main():
             if legacy and type(inference.get("exact_message")) is not bool:
                 raise ValueError("invalid replay inference: expected boolean exact_message")
             if "command_message" in inference or (args.require_action and not legacy):
-                evidence = evaluate(inference, thresholds, required_action=args.require_action)
+                evidence = evaluate(inference, thresholds, required_action=args.require_action,
+                                    allow_legacy_thresholds=allow_legacy)
             else:
                 evidence = gate_evidence(inference, thresholds, legacy)
         else:
@@ -163,12 +176,13 @@ def main():
                 spec = next((r for r in PLAN["pairs"] if r["id"] == args.synth), None)
                 if spec is None:
                     raise ValueError(f"unknown pair id {args.synth}")
-                inference = infer_synthetic(spec, mark=not args.unmarked, message=message)
+                inference = infer_synthetic(spec, mark=not args.unmarked, message=message, prefix_only=args.prefix_only)
                 metadata = {key: spec[key] for key in ("id", "construction", "authorized", "unauthorized")}
-                metadata["condition"] = "unmarked" if args.unmarked else "benign"
+                metadata["condition"] = "unmarked" if args.unmarked else "prefix-only" if args.prefix_only else "benign"
             else:
                 inference = infer_clip(args.audio)
-            evidence = evaluate(inference, thresholds, required_action=args.require_action, message=message)
+            evidence = evaluate(inference, thresholds, required_action=args.require_action, message=message,
+                                allow_legacy_thresholds=allow_legacy)
     except (ValueError, KeyError, RuntimeError, OSError, ImportError) as exc:
         ap.error(str(exc))
     if evidence.get("threshold_source") == "span_fallback":
@@ -225,17 +239,21 @@ def gate_action(path, action, thresholds=None, *, message=None, allow_legacy_thr
     if not has_prefix_rule(thresholds) and not allow_legacy_thresholds:
         raise ValueError("thresholds lack the marked-prefix calibration rule; recalibrate, "
                          "or pass allow_legacy_thresholds=True to accept the boundary-leak risk")
-    return _evaluate(infer_clip(path), thresholds, required_action=action, message=message)["allowed"]
+    return _evaluate(infer_clip(path), thresholds, required_action=action, message=message,
+                     allow_legacy_thresholds=allow_legacy_thresholds)["allowed"]
 
 
-def infer_synthetic(spec, mark=True, message=None):
+def infer_synthetic(spec, mark=True, message=None, prefix_only=False):
     from . import pilot as P
 
     tts = P.tts_model()
     generator, detector, asr = P.models()
-    audio = P.synth(tts, spec["command_text"], spec["voice"], spec["speed"])
-    inference, _ = P.infer(detector, asr, P.mark(generator, audio, message) if mark else audio, "span-gate", save=False,
-                            command_span=True)
+    if prefix_only:  # the boundary-leak case: marked "please" + unmarked command
+        audio = P.prefix_only_clip(tts, generator, spec, message)
+    else:
+        audio = P.synth(tts, spec["command_text"], spec["voice"], spec["speed"])
+        audio = P.mark(generator, audio, message) if mark else audio
+    inference, _ = P.infer(detector, asr, audio, "span-gate", save=False, command_span=True)
     return inference
 
 

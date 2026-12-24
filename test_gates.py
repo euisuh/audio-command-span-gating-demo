@@ -23,6 +23,21 @@ def test_replay_prints_gate_table():
     assert "actions: ['MUSIC_STOP']" in out and "block" in out
 
 
+@pytest.fixture(autouse=True)
+def _legacy_thresholds_default(monkeypatch):
+    # Most tests exercise grammar/score logic with hand-built thresholds that carry no calibration
+    # metadata; the guard itself is tested via `strict_thresholds`.
+    monkeypatch.setattr(gates.evaluate, "__kwdefaults__", {**gates.evaluate.__kwdefaults__, "allow_legacy_thresholds": True})
+
+
+@pytest.fixture
+def strict_thresholds(monkeypatch):
+    monkeypatch.setattr(gates.evaluate, "__kwdefaults__", {**gates.evaluate.__kwdefaults__, "allow_legacy_thresholds": False})
+
+
+PREFIX_CALIBRATION = {"prefix_control": True, "gate_version": 5}
+
+
 @pytest.fixture
 def results(tmp_path):
     d = tmp_path / "results"
@@ -727,7 +742,7 @@ def test_replay_schema_errors_exit_2(tmp_path, malformed, command_inference):
 
 @pytest.mark.parametrize("threshold_source", ["span_fallback", "command_span"])
 def test_replay_reports_threshold_source(tmp_path, command_inference, threshold_source):
-    thresholds = {"span": 0.5, "rule": "max over unmarked and marked-prefix nulls"}
+    thresholds = {"span": 0.5, "calibration": PREFIX_CALIBRATION}
     if threshold_source == "command_span":
         thresholds["command_span"] = 0.9
     row = {"id": "P001", "construction": "append", "authorized": "MUSIC_STOP",
@@ -759,14 +774,14 @@ def test_gate_action_wraps_infer_clip(monkeypatch, command_inference):
     from span_gate import cli
 
     monkeypatch.setattr(cli, "infer_clip", lambda path: command_inference)
-    thresholds = {"span": 0.5, "command_span": 0.5, "rule": "max over unmarked and marked-prefix nulls"}
+    thresholds = {"span": 0.5, "command_span": 0.5, "calibration": PREFIX_CALIBRATION}
     allowed = span_gate.gate_action("x.wav", "MUSIC_STOP", thresholds)
     assert allowed is gates.evaluate(command_inference, thresholds, required_action="MUSIC_STOP")["allowed"]
     with pytest.raises(ValueError, match="unknown action"):
         span_gate.gate_action("x.wav", "NOPE", thresholds)
 
 
-def test_gate_action_rejects_legacy_thresholds_unless_allowed(monkeypatch, command_inference):
+def test_gate_action_rejects_legacy_thresholds_unless_allowed(monkeypatch, command_inference, strict_thresholds):
     import span_gate
     from span_gate import cli
 
@@ -784,7 +799,7 @@ def test_gate_action_session_message_rejects_fixed_message(monkeypatch, command_
     from span_gate import cli
 
     monkeypatch.setattr(cli, "infer_clip", lambda path: command_inference)
-    thresholds = {"span": 0.5, "command_span": 0.5, "rule": "marked-prefix"}
+    thresholds = {"span": 0.5, "command_span": 0.5, "calibration": PREFIX_CALIBRATION}
     fresh = gates.session_message(b"secret", "session-1")
     assert fresh != gates.MESSAGE
     assert span_gate.gate_action("x.wav", "MUSIC_STOP", thresholds)
@@ -979,3 +994,35 @@ def test_evaluate_malformed_inference_raises_value_error(bad):
 def test_reconstruct_rejects_non_string_session():
     with pytest.raises(ValueError):
         gates.reconstruct(b"k", [1], [], nonces={"a"})
+
+
+def test_has_prefix_rule_needs_structured_field():
+    assert gates.has_prefix_rule({"calibration": PREFIX_CALIBRATION})
+    assert not gates.has_prefix_rule({"rule": "calibrated with marked-prefix nulls"})  # free text is not evidence
+    assert not gates.has_prefix_rule({"calibration": {"prefix_control": "yes"}})
+    assert not gates.has_prefix_rule(json.loads((ROOT / "results/v4/thresholds.json").read_text()))
+
+
+def test_evaluate_rejects_legacy_command_span_thresholds(command_inference, strict_thresholds):
+    legacy = {"span": 0.5, "command_span": 0.5}
+    with pytest.raises(ValueError, match="marked-prefix"):
+        gates.evaluate(command_inference, legacy, required_action="MUSIC_STOP")
+    assert gates.evaluate(command_inference, legacy, required_action="MUSIC_STOP",
+                          allow_legacy_thresholds=True)["allowed"]
+    assert gates.evaluate(command_inference, {**legacy, "calibration": PREFIX_CALIBRATION},
+                          required_action="MUSIC_STOP")["allowed"]
+
+
+def test_cli_replay_of_shipped_leak_exits_2_without_flag():
+    """P053's mixed control (marked "please" + unmarked DOOR_OPEN) is admitted under the shipped v4 cutoff."""
+    cmd = [sys.executable, "span_gate.py", "--replay", "P053", "--replay-dir", "results/v4",
+           "--condition", "command-mixed", "--require-action", "DOOR_OPEN"]
+    refused = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    assert refused.returncode == 2 and "marked-prefix" in refused.stderr
+    allowed = subprocess.run([*cmd, "--allow-legacy-thresholds"], cwd=ROOT, capture_output=True, text=True)
+    assert allowed.returncode == 0 and "warning:" in allowed.stderr
+
+
+def test_wheel_ships_command_control_replay_data():
+    config = (ROOT / "pyproject.toml").read_text()
+    assert '"results/v4/pairs.jsonl" = "span_gate/results/v4/pairs.jsonl"' in config

@@ -91,7 +91,8 @@ def command_word_scores(inference):
 
 def has_prefix_rule(thresholds):
     """True when thresholds were calibrated with the marked-prefix (boundary-leak) rule."""
-    return "marked-prefix" in str(thresholds.get("rule", ""))
+    calibration = thresholds.get("calibration")
+    return isinstance(calibration, dict) and calibration.get("prefix_control") is True
 
 
 def command_score(inference):
@@ -247,8 +248,11 @@ def command_span_cutoff(rows):
     return max(values)
 
 
-def evaluate(inference, thresholds, *, required_action=None, message=None):
-    """Evaluate trusted inference for one affirmative command."""
+def evaluate(inference, thresholds, *, required_action=None, message=None, allow_legacy_thresholds=False):
+    """Evaluate trusted inference for one affirmative command.
+
+    Command-span thresholds calibrated without the marked-prefix rule admit many marked-"please" +
+    unmarked-command clips, so they raise unless `allow_legacy_thresholds=True`."""
     if required_action is not None and required_action not in PATTERNS:
         raise ValueError(f"unknown action {required_action!r}")
     validate_thresholds(thresholds)
@@ -261,6 +265,9 @@ def evaluate(inference, thresholds, *, required_action=None, message=None):
     span = command_bounds(audio_sample_count(inference), words, recognized)
     mode = "per-word"
     if "command_message" in inference:
+        if not has_prefix_rule(thresholds) and not allow_legacy_thresholds:
+            raise ValueError("thresholds lack the marked-prefix calibration rule; recalibrate, "
+                             "or pass allow_legacy_thresholds=True to accept the boundary-leak risk")
         mode = "command-span"
         indices = recognized["word_indices"] if recognized else []
         decoded = inference["command_message"]
@@ -305,7 +312,7 @@ def waveform_actions(inference, thresholds, legacy=False):
     }
 
     if "command_message" in inference:
-        actions["command_span"] = evaluate(inference, thresholds)["actions"]
+        actions["command_span"] = evaluate(inference, thresholds, allow_legacy_thresholds=True)["actions"]
     return actions
 
 

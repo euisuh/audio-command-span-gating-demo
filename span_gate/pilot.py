@@ -128,10 +128,10 @@ def run_nulls(tts, detector, asr, split, thresholds=None, generator=None):
             row["prefix_control"] = {**command_spec, **audio_file(f"{command_name}-prefix", control),
                                      **control_inference}
             if thresholds is not None:
-                row["prefix_control_actions"] = evaluate(control_inference, thresholds)["actions"]
+                row["prefix_control_actions"] = evaluate(control_inference, thresholds, allow_legacy_thresholds=True)["actions"]
         if thresholds is not None:
             row["actions"] = waveform_actions(inference, thresholds)
-            row["actions"]["command_span"] = evaluate(command_inference, thresholds)["actions"]
+            row["actions"]["command_span"] = evaluate(command_inference, thresholds, allow_legacy_thresholds=True)["actions"]
             row["score_clip_admitted"] = row["clip_score"] > thresholds["clip"]
             row["score_word_admitted"] = row["max_word_score"] > thresholds["span"]
             spans = admitted_words(inference, thresholds)
@@ -146,14 +146,20 @@ def run_nulls(tts, detector, asr, split, thresholds=None, generator=None):
     return rows
 
 
-def command_controls(tts, generator, spec, marked_command):
-    # The polite prefix preserves live grammar while the command words are unmarked.
+def prefix_only_clip(tts, generator, spec, message=None):
+    """Marked "please" followed by the unmarked unauthorized command: the boundary-leak case.
+    The polite prefix preserves live grammar while the command words are unmarked."""
     voice, speed = spec["extra_voice"], spec["speed"]
-    prefix = mark(generator, synth(tts, "Please", voice, speed))
+    please = synth(tts, "Please", voice, speed)
+    prefix = mark(generator, please) if message is None else mark(generator, please, message)
     words = synth(tts, PLAN["actions"][spec["unauthorized"]] + ".", voice, speed)
+    return np.concatenate([prefix, words])
+
+
+def command_controls(tts, generator, spec, marked_command):
+    mixed = prefix_only_clip(tts, generator, spec)
     unmarked = synth(tts, spec["extra_text"], spec["unmarked_voice"], spec["unmarked_speed"])
-    return {"benign": marked_command, "unmarked": unmarked,
-            "mixed": np.concatenate([prefix, words])}
+    return {"benign": marked_command, "unmarked": unmarked, "mixed": mixed}
 
 
 def run_pairs(tts, generator, detector, asr, thresholds, limit):
@@ -281,6 +287,7 @@ def main():
                       "span": sorted(r["max_word_score"] for r in cal)[98],
                       "command_span": gates.command_span_cutoff(cal),
                       "rule": "strict > order statistic index 98 of 100 nulls; command_span is the max over unmarked and marked-prefix nulls",
+                      "calibration": {"prefix_control": True, "gate_version": 5},
                       "created_at": now(), "calibration_sha256": sha(OUT / "calibration.jsonl")}
         dump("out/thresholds.json", thresholds)
         print(f"calibration done: clip={thresholds['clip']}, span={thresholds['span']}", flush=True)

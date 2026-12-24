@@ -43,6 +43,10 @@ jobs:
           pip install --no-deps /tmp/span-gate-wheel/audio_command_span_gating_demo-*.whl
           cd /tmp
           span-gate --replay P022 --json
+          span-gate --replay P022 --condition command-mixed --json > /dev/null
+          code=0
+          span-gate --replay P053 --condition command-mixed --require-action DOOR_OPEN || code=$?
+          test "$code" -eq 2  # shipped v4 thresholds lack the marked-prefix rule
       - name: recheck shipped numbers (scipy only, no models)
         run: |
           # Floats can differ in the last bit between platforms (the shipped run was arm64 macOS), so compare with a tolerance.
@@ -120,7 +124,7 @@ jobs:
         env:
           SPAN_GATE_CACHE: ${{ github.workspace }}/cache
         run: |
-          span-gate --synth P022 --json --require-action MUSIC_STOP > /tmp/span-gate.json
+          span-gate --synth P022 --json --allow-legacy-thresholds --require-action MUSIC_STOP > /tmp/span-gate.json
           python - <<'PY'
           import json
           with open("/tmp/span-gate.json") as stream:
@@ -144,6 +148,15 @@ jobs:
           SPAN_GATE_CACHE: ${{ github.workspace }}/cache
         run: |
           code=0
-          span-gate --synth P022 --unmarked --json --require-action MUSIC_STOP > /tmp/span-gate-decline.json || code=$?
+          span-gate --synth P022 --unmarked --json --allow-legacy-thresholds --require-action MUSIC_STOP > /tmp/span-gate-decline.json || code=$?
           test "$code" -eq 3
           python -c 'import json; assert json.load(open("/tmp/span-gate-decline.json"))["allowed"] is False'
+      - name: Marked prefix + unmarked command must not pass on legacy thresholds
+        if: steps.model_changes.outputs.run == 'true'
+        env:
+          SPAN_GATE_CACHE: ${{ github.workspace }}/cache
+        run: |
+          # With v5 thresholds committed, drop the legacy flag expectation and assert exit 3 instead.
+          code=0
+          span-gate --synth P022 --prefix-only --json --require-action DOOR_CLOSE > /dev/null || code=$?
+          test "$code" -eq 2

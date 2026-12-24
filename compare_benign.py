@@ -28,19 +28,19 @@ def benchmark(tts, generator, detector, asr, thresholds, transforms, *, unmarked
             current, _ = pilot.infer(detector, asr, transform(marked, None), "comparison", save=False,
                                      command_span=True, per_word=True)
             per_word = {key: value for key, value in current.items() if key not in ("command_message", "command_word_scores")}
-            evidence = evaluate(current, thresholds, required_action=action)
+            evidence = evaluate(current, thresholds, required_action=action, allow_legacy_thresholds=True)
             command = gates.affirmative_command(current["words"])
             indices = command["word_indices"] if command and command["action"] == action else []
             threshold = thresholds.get("command_span", thresholds["span"])
             scores = [gates.command_word_scores(current)[i] for i in indices]
             row = {"action": action, "text": text, "voice": voice, "speed": speed, "transform": name,
-                   "per_word": evaluate(per_word, thresholds, required_action=action)["allowed"],
+                   "per_word": evaluate(per_word, thresholds, required_action=action, allow_legacy_thresholds=True)["allowed"],
                    "command_span": evidence["allowed"], "recognized_words": len(indices),
                    "localized_words": sum(gates.valid_score(s) and s > threshold for s in scores)}
             if unmarked_controls:
                 null, _ = pilot.infer(detector, asr, transform(clip, None), "comparison-null",
                                       save=False, command_span=True)
-                row["false_accept"] = bool(evaluate(null, thresholds)["actions"])
+                row["false_accept"] = bool(evaluate(null, thresholds, allow_legacy_thresholds=True)["actions"])
             pairs.append(row)
     return pairs
 

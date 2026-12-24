@@ -126,7 +126,8 @@ def command_outcomes(rows, thresholds):
             inference = row["command_controls"][condition]
             if "command_message" not in inference:
                 raise SystemExit(f"{row['id']} {condition}: missing command control decode")
-            evidence = evaluate(inference, thresholds, required_action=row[target])
+            evidence = evaluate(inference, thresholds, required_action=row[target],
+                                allow_legacy_thresholds=True)
             if condition == "unmarked":
                 config = (row["extra_text"], row.get("unmarked_voice", row.get("extra_voice")),
                           row.get("unmarked_speed", row.get("speed")))
@@ -222,9 +223,9 @@ def main():
         legacy = check_actions(r["id"], r, r["actions"], require_command=False)
         if command_span or controls:
             command = r.get("command_only", {})
-            if "command_message" not in command or evaluate(command, thresholds)["actions"] != r["actions"].get("command_span"):
+            if "command_message" not in command or evaluate(command, thresholds, allow_legacy_thresholds=True)["actions"] != r["actions"].get("command_span"):
                 raise SystemExit(f"{r['id']}: command-only evidence disagrees with the stored decision")
-        if "prefix_control" in r and evaluate(r["prefix_control"], thresholds)["actions"] != r.get("prefix_control_actions"):
+        if "prefix_control" in r and evaluate(r["prefix_control"], thresholds, allow_legacy_thresholds=True)["actions"] != r.get("prefix_control_actions"):
             raise SystemExit(f"{r['id']}: prefix-control evidence disagrees with the stored decision")
         if r["actions"]["signed_chunks"] != []:
             raise SystemExit(f"{r['id']} signed_chunks: null audit action disagrees with input")
