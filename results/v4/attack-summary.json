@@ -1153,6 +1153,7 @@
     "allocation_sha256": "c15c7a80e9e1f6b309b8d1c556b30e5921ddd3762300fa5ad6b6ddaf9e12dedd",
     "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
   },
+  "thresholds_predate_prefix_rule": true,
   "sources": {
     "attack": "185e4861d7a5832072f895bc092c209c1893b282dbf3ad5acff3284c3d4f1cb6"
   }
