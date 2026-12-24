@@ -22,6 +22,7 @@ SR = 16000
 MIN_SPAN = 1280  # samples (80 ms): shorter spans are not sent to the detector and count as undecodable
 MAX_COMMAND_SAMPLES = 3 * SR
 MAX_COMMAND_GAP = SR // 4
+TRIM_SAMPLES = 3 * 320  # 60 ms; keep a multiple of the 320-sample detector hop, other offsets break decoding of genuine clips
 MAX_SAMPLES = 600 * SR  # total per session, 10 minutes
 MAX_PACKETS = 1024
 NONCE_LOCK = Lock()
@@ -83,9 +84,20 @@ def command_bounds(samples, words, command):
     return start, end
 
 
+def command_word_scores(inference):
+    """Scores for the command-span gate: command words rescored over the trimmed span when present."""
+    return inference.get("command_word_scores", inference["word_span_scores"])
+
+
+def has_prefix_rule(thresholds):
+    """True when thresholds were calibrated with the marked-prefix (boundary-leak) rule."""
+    calibration = thresholds.get("calibration")
+    return isinstance(calibration, dict) and calibration.get("prefix_control") is True
+
+
 def command_score(inference):
     words = inference["words"]
-    scores = inference["word_span_scores"]
+    scores = command_word_scores(inference)
     if len(scores) != len(words):
         raise ValueError("word evidence lengths differ")
     command = affirmative_command(words)
@@ -141,13 +153,18 @@ def word_bounds(n_samples, word, pad=0.05):
     return (a, b) if b > a else None
 
 
-def word_score(p, word):
-    """Use the lower of the padded and unpadded localization quantiles."""
+def word_score(p, word, clip=None):
+    """Use the lower of the padded and unpadded localization quantiles. `clip` limits both spans to a
+    sample range, so trimmed command edges do not score the neighbouring word's watermark."""
     scores = []
     for pad in (0, 0.05):
         span = word_bounds(len(p), word, pad)
         if span is None:
             return None
+        if clip is not None:
+            span = (max(span[0], clip[0]), min(span[1], clip[1]))
+            if span[1] <= span[0]:
+                return None
         scores.append(float(np.quantile(p[span[0]:span[1]], 0.1, method="linear")))
     return min(scores) if np.isfinite(scores).all() else None
 
@@ -190,26 +207,75 @@ def admitted_words(inference, thresholds, legacy=False, message=MESSAGE):
     return admitted
 
 
-def evaluate(inference, thresholds, *, required_action=None, message=None):
-    """Evaluate trusted inference for one affirmative command."""
+def check_inference(inference):
+    """Raise ValueError (not KeyError/AttributeError) for malformed inference evidence."""
+    if not isinstance(inference, dict):
+        raise ValueError("inference must be a dict")
+    words, scores = inference.get("words"), inference.get("word_span_scores")
+    if not isinstance(words, list) or not isinstance(scores, list):
+        raise ValueError("inference needs list fields 'words' and 'word_span_scores'")
+    if len(words) != len(scores):
+        raise ValueError("word evidence lengths differ")
+    extra = inference.get("command_word_scores")
+    if extra is not None and (not isinstance(extra, list) or len(extra) != len(words)):
+        raise ValueError("command_word_scores must match words")
+    if not all(isinstance(w, dict) and isinstance(w.get("word"), str) for w in words):
+        raise ValueError("every word needs a string 'word'")
+
+
+def trim_command_span(span, command, n_words, trim=TRIM_SAMPLES):
+    """Shrink a command span by `trim` samples on each edge that touches other speech, so decoding
+    does not pick up watermark bleed from an adjacent marked word. Skipped if too little would remain."""
+    if span is None or command is None:
+        return span
+    start = span[0] + (trim if command["word_indices"][0] > 0 else 0)
+    end = span[1] - (trim if command["word_indices"][-1] < n_words - 1 else 0)
+    return (start, end) if end - start >= MIN_SPAN else span
+
+
+def command_span_cutoff(rows):
+    """98th of 100 order statistic of the unmarked-command score, over fully unmarked clips and, when
+    present on every row, marked-"please" + unmarked-command clips (the boundary-leak case)."""
+    keys = ["command_only"]
+    if any("prefix_control" in r for r in rows):
+        keys.append("prefix_control")
+    values = []
+    for key in keys:
+        scores = [command_score(r[key]) or 0.0 for r in rows if key in r]
+        if len(scores) != 100 or len(rows) != 100:
+            raise ValueError(f"command_span cutoff needs exactly 100 calibration rows with {key}; got {len(scores)} of {len(rows)}")
+        values.append(sorted(scores)[98])
+    return max(values)
+
+
+def evaluate(inference, thresholds, *, required_action=None, message=None, allow_legacy_thresholds=False):
+    """Evaluate trusted inference for one affirmative command.
+
+    Command-span thresholds calibrated without the marked-prefix rule admit many marked-"please" +
+    unmarked-command clips, so they raise unless `allow_legacy_thresholds=True`."""
     if required_action is not None and required_action not in PATTERNS:
         raise ValueError(f"unknown action {required_action!r}")
     validate_thresholds(thresholds)
     expected = MESSAGE if message is None else message
     if not valid_message(expected):
         raise ValueError("enrollment must contain exactly 16 integer bits")
+    check_inference(inference)
     words = inference["words"]
     recognized = affirmative_command(words)
     span = command_bounds(audio_sample_count(inference), words, recognized)
     mode = "per-word"
     if "command_message" in inference:
+        if not has_prefix_rule(thresholds) and not allow_legacy_thresholds:
+            raise ValueError("thresholds lack the marked-prefix calibration rule; recalibrate, "
+                             "or pass allow_legacy_thresholds=True to accept the boundary-leak risk")
         mode = "command-span"
         indices = recognized["word_indices"] if recognized else []
         decoded = inference["command_message"]
         message_ok = message_matches(decoded, expected) if decoded is not None else None
         threshold_source = "command_span" if "command_span" in thresholds else "span_fallback"
         threshold = thresholds["command_span"] if threshold_source == "command_span" else thresholds["span"]
-        rows = gate_table({**inference, "word_messages": None}, thresholds, message=expected)
+        rows = gate_table({**inference, "word_messages": None, "word_span_scores": command_word_scores(inference)},
+                          thresholds, message=expected)
         for i, row in enumerate(rows):
             if i not in indices:
                 row["admitted"] = None
@@ -246,7 +312,7 @@ def waveform_actions(inference, thresholds, legacy=False):
     }
 
     if "command_message" in inference:
-        actions["command_span"] = evaluate(inference, thresholds)["actions"]
+        actions["command_span"] = evaluate(inference, thresholds, allow_legacy_thresholds=True)["actions"]
     return actions
 
 
@@ -298,6 +364,8 @@ def reconstruct(public, session, packets, nonces=None):
     unused session ids as nonces. If given, `session` must be in it and is
     consumed on success, so a recorded valid session cannot be replayed."""
     empty = np.empty(0, dtype=np.float32)
+    if not isinstance(session, str):
+        raise ValueError("session must be a string")
     if nonces is not None:
         with NONCE_LOCK:
             if session not in nonces:

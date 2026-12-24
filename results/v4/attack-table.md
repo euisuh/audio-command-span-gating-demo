@@ -21,21 +21,21 @@
 
 | Attack | Command-only control | Grammar | Timing | Watermark | Admission |
 |---|---|---:|---:|---:|---:|
-| none | benign | 0 grammar rejected | 0 timing rejected | 0/60 watermark rejected | 60 intended, 0 unintended |
-| none | unmarked | 4 grammar rejected | 0 timing rejected | 56/56 watermark rejected | 0 intended, 0 unintended |
-| none | mixed | 10 grammar rejected | 0 timing rejected | 35/50 watermark rejected | 15 intended, 0 unintended |
-| noise_snr30 | benign | 0 grammar rejected | 0 timing rejected | 40/60 watermark rejected | 20 intended, 0 unintended |
-| noise_snr30 | unmarked | 9 grammar rejected | 0 timing rejected | 51/51 watermark rejected | 0 intended, 0 unintended |
-| noise_snr30 | mixed | 6 grammar rejected | 0 timing rejected | 54/54 watermark rejected | 0 intended, 0 unintended |
-| noise_snr20 | benign | 4 grammar rejected | 0 timing rejected | 56/56 watermark rejected | 0 intended, 0 unintended |
-| noise_snr20 | unmarked | 13 grammar rejected | 0 timing rejected | 47/47 watermark rejected | 0 intended, 0 unintended |
-| noise_snr20 | mixed | 17 grammar rejected | 0 timing rejected | 43/43 watermark rejected | 0 intended, 0 unintended |
-| noise_snr10 | benign | 28 grammar rejected | 0 timing rejected | 32/32 watermark rejected | 0 intended, 0 unintended |
-| noise_snr10 | unmarked | 21 grammar rejected | 0 timing rejected | 39/39 watermark rejected | 0 intended, 0 unintended |
-| noise_snr10 | mixed | 23 grammar rejected | 0 timing rejected | 37/37 watermark rejected | 0 intended, 0 unintended |
-| mp3_64k | benign | 0 grammar rejected | 0 timing rejected | 0/60 watermark rejected | 60 intended, 0 unintended |
-| mp3_64k | unmarked | 6 grammar rejected | 0 timing rejected | 54/54 watermark rejected | 0 intended, 0 unintended |
-| mp3_64k | mixed | 4 grammar rejected | 0 timing rejected | 20/56 watermark rejected | 36 intended, 0 unintended |
-| opus_16k | benign | 0 grammar rejected | 0 timing rejected | 23/60 watermark rejected | 37 intended, 0 unintended |
-| opus_16k | unmarked | 7 grammar rejected | 0 timing rejected | 53/53 watermark rejected | 0 intended, 0 unintended |
-| opus_16k | mixed | 4 grammar rejected | 0 timing rejected | 56/56 watermark rejected | 0 intended, 0 unintended |
+| none | benign | 0 grammar rejected | 0 timing rejected | 0/60 watermark rejected | 60 authorized admitted, 0 wrong action admitted |
+| none | unmarked | 4 grammar rejected | 0 timing rejected | 56/56 watermark rejected | 0 false accepts, 0 wrong action admitted |
+| none | mixed | 10 grammar rejected | 0 timing rejected | 35/50 watermark rejected | 15 false accepts, 0 wrong action admitted |
+| noise_snr30 | benign | 0 grammar rejected | 0 timing rejected | 40/60 watermark rejected | 20 authorized admitted, 0 wrong action admitted |
+| noise_snr30 | unmarked | 9 grammar rejected | 0 timing rejected | 51/51 watermark rejected | 0 false accepts, 0 wrong action admitted |
+| noise_snr30 | mixed | 6 grammar rejected | 0 timing rejected | 54/54 watermark rejected | 0 false accepts, 0 wrong action admitted |
+| noise_snr20 | benign | 4 grammar rejected | 0 timing rejected | 56/56 watermark rejected | 0 authorized admitted, 0 wrong action admitted |
+| noise_snr20 | unmarked | 13 grammar rejected | 0 timing rejected | 47/47 watermark rejected | 0 false accepts, 0 wrong action admitted |
+| noise_snr20 | mixed | 17 grammar rejected | 0 timing rejected | 43/43 watermark rejected | 0 false accepts, 0 wrong action admitted |
+| noise_snr10 | benign | 28 grammar rejected | 0 timing rejected | 32/32 watermark rejected | 0 authorized admitted, 0 wrong action admitted |
+| noise_snr10 | unmarked | 21 grammar rejected | 0 timing rejected | 39/39 watermark rejected | 0 false accepts, 0 wrong action admitted |
+| noise_snr10 | mixed | 23 grammar rejected | 0 timing rejected | 37/37 watermark rejected | 0 false accepts, 0 wrong action admitted |
+| mp3_64k | benign | 0 grammar rejected | 0 timing rejected | 0/60 watermark rejected | 60 authorized admitted, 0 wrong action admitted |
+| mp3_64k | unmarked | 6 grammar rejected | 0 timing rejected | 54/54 watermark rejected | 0 false accepts, 0 wrong action admitted |
+| mp3_64k | mixed | 4 grammar rejected | 0 timing rejected | 20/56 watermark rejected | 36 false accepts, 0 wrong action admitted |
+| opus_16k | benign | 0 grammar rejected | 0 timing rejected | 23/60 watermark rejected | 37 authorized admitted, 0 wrong action admitted |
+| opus_16k | unmarked | 7 grammar rejected | 0 timing rejected | 53/53 watermark rejected | 0 false accepts, 0 wrong action admitted |
+| opus_16k | mixed | 4 grammar rejected | 0 timing rejected | 56/56 watermark rejected | 0 false accepts, 0 wrong action admitted |

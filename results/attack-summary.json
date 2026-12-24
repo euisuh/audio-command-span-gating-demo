@@ -947,6 +947,7 @@
     ],
     "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
   },
+  "thresholds_predate_prefix_rule": true,
   "sources": {
     "attack": "cd6a31d65f7db116d31b7f5363471efabf6584ec632a2aa54ffeeefe5bf0206b"
   }

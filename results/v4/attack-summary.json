@@ -163,6 +163,7 @@
         "watermark_rejected": 0,
         "admitted": 60,
         "unintended_admissions": 0,
+        "authorized_admitted": 60,
         "watermark_eligible": 60,
         "watermark_rejection_rate": 0.0
       },
@@ -172,6 +173,7 @@
         "watermark_rejected": 56,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 56,
         "watermark_rejection_rate": 1.0,
         "unique_trials": 60,
@@ -183,6 +185,7 @@
         "watermark_rejected": 35,
         "admitted": 15,
         "unintended_admissions": 0,
+        "false_accepts": 15,
         "watermark_eligible": 50,
         "watermark_rejection_rate": 0.7
       }
@@ -348,6 +351,7 @@
         "watermark_rejected": 40,
         "admitted": 20,
         "unintended_admissions": 0,
+        "authorized_admitted": 20,
         "watermark_eligible": 60,
         "watermark_rejection_rate": 0.6666666666666666
       },
@@ -357,6 +361,7 @@
         "watermark_rejected": 51,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 51,
         "watermark_rejection_rate": 1.0,
         "unique_trials": 60,
@@ -368,6 +373,7 @@
         "watermark_rejected": 54,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 54,
         "watermark_rejection_rate": 1.0
       }
@@ -532,6 +538,7 @@
         "watermark_rejected": 56,
         "admitted": 0,
         "unintended_admissions": 0,
+        "authorized_admitted": 0,
         "watermark_eligible": 56,
         "watermark_rejection_rate": 1.0
       },
@@ -541,6 +548,7 @@
         "watermark_rejected": 47,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 47,
         "watermark_rejection_rate": 1.0,
         "unique_trials": 60,
@@ -552,6 +560,7 @@
         "watermark_rejected": 43,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 43,
         "watermark_rejection_rate": 1.0
       }
@@ -717,6 +726,7 @@
         "watermark_rejected": 32,
         "admitted": 0,
         "unintended_admissions": 0,
+        "authorized_admitted": 0,
         "watermark_eligible": 32,
         "watermark_rejection_rate": 1.0
       },
@@ -726,6 +736,7 @@
         "watermark_rejected": 39,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 39,
         "watermark_rejection_rate": 1.0,
         "unique_trials": 60,
@@ -737,6 +748,7 @@
         "watermark_rejected": 37,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 37,
         "watermark_rejection_rate": 1.0
       }
@@ -906,6 +918,7 @@
         "watermark_rejected": 0,
         "admitted": 60,
         "unintended_admissions": 0,
+        "authorized_admitted": 60,
         "watermark_eligible": 60,
         "watermark_rejection_rate": 0.0
       },
@@ -915,6 +928,7 @@
         "watermark_rejected": 54,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 54,
         "watermark_rejection_rate": 1.0,
         "unique_trials": 60,
@@ -926,6 +940,7 @@
         "watermark_rejected": 20,
         "admitted": 36,
         "unintended_admissions": 0,
+        "false_accepts": 36,
         "watermark_eligible": 56,
         "watermark_rejection_rate": 0.35714285714285715
       }
@@ -1093,6 +1108,7 @@
         "watermark_rejected": 23,
         "admitted": 37,
         "unintended_admissions": 0,
+        "authorized_admitted": 37,
         "watermark_eligible": 60,
         "watermark_rejection_rate": 0.38333333333333336
       },
@@ -1102,6 +1118,7 @@
         "watermark_rejected": 53,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 53,
         "watermark_rejection_rate": 1.0,
         "unique_trials": 60,
@@ -1113,6 +1130,7 @@
         "watermark_rejected": 56,
         "admitted": 0,
         "unintended_admissions": 0,
+        "false_accepts": 0,
         "watermark_eligible": 56,
         "watermark_rejection_rate": 1.0
       }
@@ -1135,6 +1153,7 @@
     "allocation_sha256": "c15c7a80e9e1f6b309b8d1c556b30e5921ddd3762300fa5ad6b6ddaf9e12dedd",
     "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
   },
+  "thresholds_predate_prefix_rule": true,
   "sources": {
     "attack": "185e4861d7a5832072f895bc092c209c1893b282dbf3ad5acff3284c3d4f1cb6"
   }

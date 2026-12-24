@@ -84,7 +84,8 @@ def synth(tts, text, voice, speed=1.0):
 
     audio, sr = tts.create(text, voice=voice, speed=speed,
                            lang="en-gb" if voice.startswith("b") else "en-us")
-    assert sr == 24000 and len(audio) and np.max(np.abs(audio)) > 0.01
+    if not (sr == 24000 and len(audio) and np.max(np.abs(audio)) > 0.01):
+        raise RuntimeError("TTS output failed sanity check")
     audio = resample_poly(audio, 2, 3).astype(np.float32)
     return np.pad(audio, (640, 640))
 
@@ -136,12 +137,12 @@ def inference_models():
     return detector, asr
 
 
-def mark(generator, audio):
+def mark(generator, audio, message=None):
     import torch
 
     wav = torch.from_numpy(audio.copy())[None, None]
     with torch.inference_mode():
-        residual = generator.get_watermark(wav, message=torch.tensor([MESSAGE]))
+        residual = generator.get_watermark(wav, message=torch.tensor([MESSAGE if message is None else message]))
     return (wav + residual)[0, 0].numpy().copy()
 
 

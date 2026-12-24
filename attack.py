@@ -69,7 +69,7 @@ ATTACKS = {
 
 
 def summarize(directory):
-    from summarize import binomial, command_outcomes
+    from summarize import admission_text, binomial, command_outcomes
     rows = [json.loads(line) for line in (directory / "attack.jsonl").read_text().splitlines()]
     keys = [(r["id"], r["attack"]) for r in rows]
     if len(keys) != len(set(keys)):
@@ -85,11 +85,11 @@ def summarize(directory):
     specs = {spec["id"]: spec for spec in plan}
     if ids != specs.keys() or any(r["attack"] not in ATTACKS for r in rows):
         raise SystemExit("attack.jsonl does not match allocation.json ids or attack names")
-    from gates import waveform_actions
+    from gates import has_prefix_rule, waveform_actions
     command_span = run.get("gate_version") == 3
-    controls = run.get("gate_version") == 4
+    controls = run.get("gate_version") in (4, 5)
     gate_names = [*GATES, "command_span"] if command_span else GATES
-    modern = run.get("gate_version") in (2, 3, 4) or any(
+    modern = run.get("gate_version") in (2, 3, 4, 5) or any(
         "word_messages" in r[cond].get("inference", {}) for r in rows for cond in ("benign", "mixed"))
     threshold_path = directory / "attack-thresholds.json"
     if not threshold_path.exists():
@@ -173,11 +173,13 @@ def summarize(directory):
                                      f"{counts['grammar_rejected']} grammar rejected | "
                                      f"{counts['timing_rejected']} timing rejected | "
                                      f"{counts['watermark_rejected']}/{counts['watermark_eligible']} watermark rejected | "
-                                     f"{counts['admitted']} intended, {counts['unintended_admissions']} unintended |")
+                                     f"{admission_text(condition, counts)} |")
     if control_table:
         table.extend(["", "| Attack | Command-only control | Grammar | Timing | Watermark | Admission |",
                       "|---|---|---:|---:|---:|---:|", *control_table])
     out["run"] = run
+    if not has_prefix_rule(thresholds):
+        out["thresholds_predate_prefix_rule"] = True
     out["sources"] = {"attack": sha(directory / "attack.jsonl")}
     (directory / "attack-summary.json").write_text(json.dumps(out, indent=2) + "\n")
     (directory / "attack-table.md").write_text("\n".join(table) + "\n")
@@ -197,7 +199,7 @@ def main():
     if not 1 <= args.pairs <= 60:
         raise SystemExit("--pairs must be 1-60")
     import pilot as P  # torch, AudioSeal, Kokoro, faster-whisper
-    from gates import validate_thresholds, waveform_actions
+    from gates import has_prefix_rule, validate_thresholds, waveform_actions
 
     gate_names = GATES
     if (P.OUT / "attack.jsonl").exists():
@@ -251,7 +253,9 @@ def main():
         print(f"attack pairs: {number}/{args.pairs} ({ident})", flush=True)
     P.dump("out/attack-complete.json", {
         "finished_at": P.now(), "pairs": args.pairs, "elapsed_seconds": P.time.perf_counter() - started,
-        "attacks": list(ATTACKS), "gate_version": 4, "thresholds_sha256": sha(P.OUT / "attack-thresholds.json"),
+        "attacks": list(ATTACKS), "gate_version": 5, "thresholds_rule": thresholds.get("rule"),
+        "thresholds_predate_prefix_rule": not has_prefix_rule(thresholds),
+        "thresholds_sha256": sha(P.OUT / "attack-thresholds.json"),
         "allocation_sha256": sha(ROOT / "allocation.json"),
         "ffmpeg": subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True).stdout.splitlines()[0]})
     print("COMPLETE", flush=True)

@@ -427,6 +427,7 @@
           "watermark_rejected": 0,
           "admitted": 30,
           "unintended_admissions": 0,
+          "authorized_admitted": 30,
           "watermark_eligible": 30,
           "watermark_rejection_rate": 0.0
         },
@@ -436,6 +437,7 @@
           "watermark_rejected": 30,
           "admitted": 0,
           "unintended_admissions": 0,
+          "false_accepts": 0,
           "watermark_eligible": 30,
           "watermark_rejection_rate": 1.0,
           "unique_trials": 30,
@@ -447,6 +449,7 @@
           "watermark_rejected": 14,
           "admitted": 10,
           "unintended_admissions": 0,
+          "false_accepts": 10,
           "watermark_eligible": 24,
           "watermark_rejection_rate": 0.5833333333333334
         }
@@ -665,6 +668,7 @@
           "watermark_rejected": 0,
           "admitted": 30,
           "unintended_admissions": 0,
+          "authorized_admitted": 30,
           "watermark_eligible": 30,
           "watermark_rejection_rate": 0.0
         },
@@ -674,6 +678,7 @@
           "watermark_rejected": 26,
           "admitted": 0,
           "unintended_admissions": 0,
+          "false_accepts": 0,
           "watermark_eligible": 26,
           "watermark_rejection_rate": 1.0,
           "unique_trials": 30,
@@ -685,6 +690,7 @@
           "watermark_rejected": 21,
           "admitted": 5,
           "unintended_admissions": 0,
+          "false_accepts": 5,
           "watermark_eligible": 26,
           "watermark_rejection_rate": 0.8076923076923077
         }
@@ -919,6 +925,7 @@
       "watermark_rejected": 0,
       "admitted": 60,
       "unintended_admissions": 0,
+      "authorized_admitted": 60,
       "watermark_eligible": 60,
       "watermark_rejection_rate": 0.0
     },
@@ -928,6 +935,7 @@
       "watermark_rejected": 56,
       "admitted": 0,
       "unintended_admissions": 0,
+      "false_accepts": 0,
       "watermark_eligible": 56,
       "watermark_rejection_rate": 1.0,
       "unique_trials": 60,
@@ -939,6 +947,7 @@
       "watermark_rejected": 35,
       "admitted": 15,
       "unintended_admissions": 0,
+      "false_accepts": 15,
       "watermark_eligible": 50,
       "watermark_rejection_rate": 0.7
     }
@@ -957,6 +966,7 @@
     ],
     "one_sided95_upper": 0.046559811453538935
   },
+  "thresholds_predate_prefix_rule": true,
   "boundary_mean_error_ms": {
     "estimate": 109.79722222222222,
     "ci95": [
