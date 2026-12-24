@@ -84,11 +84,14 @@ def main():
     ap.add_argument("--replay-dir", type=Path,
                     help="directory containing pairs.jsonl and thresholds.json")
     ap.add_argument("--synth", metavar="ID", help="synthesize and gate the benign clip for an allocation ID")
+    ap.add_argument("--unmarked", action="store_true", help="with --synth: skip the watermark (expect a decline)")
     ap.add_argument("--thresholds", type=Path, help="override the replay directory threshold file")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require-action", metavar="ACTION", choices=sorted(PATTERNS),
                     help="exit 3 if the action lacks admitted word indices (live or modern replay)")
     args = ap.parse_args()
+    if args.unmarked and not args.synth:
+        ap.error("--unmarked requires --synth")
     if sum(value is not None for value in (args.replay, args.synth, args.audio)) != 1:
         ap.error("give exactly one of a clip, --replay ID, or --synth ID")
 
@@ -152,9 +155,9 @@ def main():
                 spec = next((r for r in PLAN["pairs"] if r["id"] == args.synth), None)
                 if spec is None:
                     raise ValueError(f"unknown pair id {args.synth}")
-                inference = infer_synthetic(spec)
+                inference = infer_synthetic(spec, mark=not args.unmarked)
                 metadata = {key: spec[key] for key in ("id", "construction", "authorized", "unauthorized")}
-                metadata["condition"] = "benign"
+                metadata["condition"] = "unmarked" if args.unmarked else "benign"
             else:
                 inference = infer_clip(args.audio)
             evidence = evaluate(inference, thresholds, required_action=args.require_action)
@@ -186,13 +189,14 @@ def infer_clip(path):
     return inference
 
 
-def infer_synthetic(spec):
+def infer_synthetic(spec, mark=True):
     from . import pilot as P
 
     tts = P.tts_model()
     generator, detector, asr = P.models()
     audio = P.synth(tts, spec["command_text"], spec["voice"], spec["speed"])
-    inference, _ = P.infer(detector, asr, P.mark(generator, audio), "span-gate", save=False, command_span=True)
+    inference, _ = P.infer(detector, asr, P.mark(generator, audio) if mark else audio, "span-gate", save=False,
+                            command_span=True)
     return inference
 
 

@@ -69,7 +69,7 @@ ATTACKS = {
 
 
 def summarize(directory):
-    from summarize import binomial, command_outcomes
+    from summarize import admission_text, binomial, command_outcomes
     rows = [json.loads(line) for line in (directory / "attack.jsonl").read_text().splitlines()]
     keys = [(r["id"], r["attack"]) for r in rows]
     if len(keys) != len(set(keys)):
@@ -173,7 +173,7 @@ def summarize(directory):
                                      f"{counts['grammar_rejected']} grammar rejected | "
                                      f"{counts['timing_rejected']} timing rejected | "
                                      f"{counts['watermark_rejected']}/{counts['watermark_eligible']} watermark rejected | "
-                                     f"{counts['admitted']} intended, {counts['unintended_admissions']} unintended |")
+                                     f"{admission_text(condition, counts)} |")
     if control_table:
         table.extend(["", "| Attack | Command-only control | Grammar | Timing | Watermark | Admission |",
                       "|---|---|---:|---:|---:|---:|", *control_table])

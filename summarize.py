@@ -105,6 +105,15 @@ def stratum(rows, arms=ARMS):
     }
 
 
+# Benign clips should be admitted; unmarked and mixed clips carry an unauthorized command, so admission is a false accept.
+ADMISSION_KEY = {"benign": "authorized_admitted", "unmarked": "false_accepts", "mixed": "false_accepts"}
+
+
+def admission_text(condition, counts):
+    key = ADMISSION_KEY[condition]
+    return f"{counts[key]} {key.replace('_', ' ')}, {counts['unintended_admissions']} wrong action admitted"
+
+
 def command_outcomes(rows, thresholds):
     from span_gate import evaluate
 
@@ -133,7 +142,8 @@ def command_outcomes(rows, thresholds):
             else:
                 counts["admitted"] += 1
         eligible = counts["watermark_rejected"] + counts["admitted"]
-        outcomes[condition] = {**counts, "watermark_eligible": eligible,
+        label = ADMISSION_KEY[condition]
+        outcomes[condition] = {**counts, label: counts["admitted"], "watermark_eligible": eligible,
                                "watermark_rejection_rate": (counts["watermark_rejected"] / eligible
                                                             if eligible else None)}
         if condition == "unmarked":

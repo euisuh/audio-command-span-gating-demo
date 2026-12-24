@@ -22,6 +22,7 @@ SR = 16000
 MIN_SPAN = 1280  # samples (80 ms): shorter spans are not sent to the detector and count as undecodable
 MAX_COMMAND_SAMPLES = 3 * SR
 MAX_COMMAND_GAP = SR // 4
+TRIM_SAMPLES = SR // 16  # 62 ms
 MAX_SAMPLES = 600 * SR  # total per session, 10 minutes
 MAX_PACKETS = 1024
 NONCE_LOCK = Lock()
@@ -190,6 +191,29 @@ def admitted_words(inference, thresholds, legacy=False, message=MESSAGE):
     return admitted
 
 
+def check_inference(inference):
+    """Raise ValueError (not KeyError/AttributeError) for malformed inference evidence."""
+    if not isinstance(inference, dict):
+        raise ValueError("inference must be a dict")
+    words, scores = inference.get("words"), inference.get("word_span_scores")
+    if not isinstance(words, list) or not isinstance(scores, list):
+        raise ValueError("inference needs list fields 'words' and 'word_span_scores'")
+    if len(words) != len(scores):
+        raise ValueError("word evidence lengths differ")
+    if not all(isinstance(w, dict) and isinstance(w.get("word"), str) for w in words):
+        raise ValueError("every word needs a string 'word'")
+
+
+def trim_command_span(span, command, n_words, trim=TRIM_SAMPLES):
+    """Shrink a command span by `trim` samples on each edge that touches other speech, so decoding
+    does not pick up watermark bleed from an adjacent marked word. Skipped if too little would remain."""
+    if span is None or command is None:
+        return span
+    start = span[0] + (trim if command["word_indices"][0] > 0 else 0)
+    end = span[1] - (trim if command["word_indices"][-1] < n_words - 1 else 0)
+    return (start, end) if end - start >= MIN_SPAN else span
+
+
 def evaluate(inference, thresholds, *, required_action=None, message=None):
     """Evaluate trusted inference for one affirmative command."""
     if required_action is not None and required_action not in PATTERNS:
@@ -198,6 +222,7 @@ def evaluate(inference, thresholds, *, required_action=None, message=None):
     expected = MESSAGE if message is None else message
     if not valid_message(expected):
         raise ValueError("enrollment must contain exactly 16 integer bits")
+    check_inference(inference)
     words = inference["words"]
     recognized = affirmative_command(words)
     span = command_bounds(audio_sample_count(inference), words, recognized)
@@ -298,6 +323,8 @@ def reconstruct(public, session, packets, nonces=None):
     unused session ids as nonces. If given, `session` must be in it and is
     consumed on success, so a recorded valid session cannot be replayed."""
     empty = np.empty(0, dtype=np.float32)
+    if not isinstance(session, str):
+        raise ValueError("session must be a string")
     if nonces is not None:
         with NONCE_LOCK:
             if session not in nonces:

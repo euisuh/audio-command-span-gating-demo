@@ -53,14 +53,16 @@ def infer(detector, asr, audio, name, save=True, *, command_span=False, per_word
     t = time.perf_counter()
     p, bits = detect(detector, audio)
     detection_seconds = time.perf_counter() - t
-    assert len(p) == len(audio), "Localization length mismatch"
+    if len(p) != len(audio):
+        raise RuntimeError("Localization length mismatch")
     t = time.perf_counter()
     words = transcribe(asr, audio)
     asr_seconds = time.perf_counter() - t
     scores = [word_score(p, w) for w in words]
     info = {}
     if command_span:
-        span = gates.command_bounds(len(audio), words, gates.affirmative_command(words))
+        command = gates.affirmative_command(words)
+        span = gates.trim_command_span(gates.command_bounds(len(audio), words, command), command, len(words))
         info["command_message"] = (detect(detector, audio[span[0]:span[1]])[1]
                                    if span else None)
     if per_word is True or (per_word is None and not command_span):
@@ -90,7 +92,15 @@ def command_null_spec(split, ident):
     return {"text": f"Please {phrases[i % len(phrases)]}.", "voice": voices[voice_index], "speed": speed}
 
 
-def run_nulls(tts, detector, asr, split, thresholds=None):
+def command_span_cutoff(rows):
+    """98th of 100 order statistic of the highest unmarked-command score, over fully unmarked clips and,
+    when present, marked-"please" + unmarked-command clips (the boundary-leak case)."""
+    def cutoff(key):
+        return sorted(gates.command_score(r[key]) or 0.0 for r in rows if key in r)[98]
+    return max(cutoff("command_only"), cutoff("prefix_control") if any("prefix_control" in r for r in rows) else 0.0)
+
+
+def run_nulls(tts, detector, asr, split, thresholds=None, generator=None):
     rows = []
     for spec in PLAN[split]:
         t = time.perf_counter()
@@ -110,6 +120,14 @@ def run_nulls(tts, detector, asr, split, thresholds=None):
         command_info = audio_file(command_name, command_audio)
         command_inference, _ = infer(detector, asr, command_audio, command_name, command_span=True)
         row["command_only"] = {**command_spec, **command_info, **command_inference}
+        if generator is not None:  # marked "please" + unmarked command words, as in the mixed attack
+            prefix = mark(generator, synth(tts, "Please", command_spec["voice"], command_spec["speed"]))
+            body = synth(tts, command_spec["text"].removeprefix("Please "),
+                         command_spec["voice"], command_spec["speed"])
+            control = np.concatenate([prefix, body])
+            control_inference, _ = infer(detector, asr, control, f"{command_name}-prefix", command_span=True)
+            row["prefix_control"] = {**command_spec, **audio_file(f"{command_name}-prefix", control),
+                                     **control_inference}
         if thresholds is not None:
             row["actions"] = waveform_actions(inference, thresholds)
             row["actions"]["command_span"] = evaluate(command_inference, thresholds)["actions"]
@@ -257,11 +275,11 @@ def main():
         thresholds = json.loads(Path(args.thresholds).read_text())
         dump("out/thresholds.json", thresholds)
     else:
-        cal = run_nulls(tts, detector, asr, "calibration")
+        cal = run_nulls(tts, detector, asr, "calibration", generator=generator)
         thresholds = {"clip": sorted(r["clip_score"] for r in cal)[98],
                       "span": sorted(r["max_word_score"] for r in cal)[98],
-                      "command_span": sorted(gates.command_score(r["command_only"]) or 0.0 for r in cal)[98],
-                      "rule": "strict > order statistic index 98 of 100 nulls",
+                      "command_span": command_span_cutoff(cal),
+                      "rule": "strict > order statistic index 98 of 100 nulls; command_span is the max over unmarked and marked-prefix nulls",
                       "created_at": now(), "calibration_sha256": sha(OUT / "calibration.jsonl")}
         dump("out/thresholds.json", thresholds)
         print(f"calibration done: clip={thresholds['clip']}, span={thresholds['span']}", flush=True)

@@ -792,3 +792,50 @@ def test_room_response_convolution(monkeypatch):
     room.channels = 2
     with pytest.raises(ValueError, match="mono 16 kHz"):
         room_transform("room.wav")
+
+
+@pytest.mark.parametrize("condition,key", [("benign", "authorized_admitted"),
+                                           ("unmarked", "false_accepts"), ("mixed", "false_accepts")])
+def test_admission_labels_match_condition(command_inference, condition, key):
+    row = {"id": "P001", "authorized": "MUSIC_STOP", "unauthorized": "MUSIC_STOP",
+           "extra_text": "Please stop music.", "unmarked_voice": "af_nicole", "unmarked_speed": 0.9,
+           "command_controls": dict.fromkeys(("benign", "unmarked", "mixed"), command_inference)}
+    counts = summarize.command_outcomes([row], {"span": 0.5})[condition]
+    assert counts[key] == counts["admitted"] == 1
+    text = summarize.admission_text(condition, counts)
+    assert text.startswith(f"1 {key.replace('_', ' ')}") and "intended" not in text
+
+
+def test_trim_command_span_only_trims_edges_next_to_other_speech():
+    words = [{"word": w} for w in ("please", "stop", "music")]
+    prefixed = gates.affirmative_command(words)
+    span = (8000, 16000)
+    assert gates.trim_command_span(span, prefixed, 3) == (8000 + gates.TRIM_SAMPLES, 16000)
+    bare = gates.affirmative_command(words[1:])
+    assert gates.trim_command_span(span, bare, 2) == span
+    assert gates.trim_command_span((0, 1500), prefixed, 3) == (0, 1500)  # too short to trim
+    assert gates.trim_command_span(None, prefixed, 3) is None
+
+
+def test_command_span_cutoff_covers_marked_prefix_clips(command_inference):
+    import pilot
+
+    def clip(score):
+        return {**command_inference, "word_span_scores": [score, score]}
+    cal = [{"command_only": clip(0.1), "prefix_control": clip(0.1 if i < 98 else 0.7)} for i in range(100)]
+    assert pilot.command_span_cutoff(cal) == 0.7
+    assert pilot.command_span_cutoff([{"command_only": clip(0.2)} for _ in range(100)]) == 0.2
+
+
+@pytest.mark.parametrize("bad", [{}, {"words": "x", "word_span_scores": []},
+                                 {"words": [{"word": "stop"}], "word_span_scores": []},
+                                 {"words": [{"word": 3}], "word_span_scores": [0.1]},
+                                 {"words": [None], "word_span_scores": [0.1]}, None])
+def test_evaluate_malformed_inference_raises_value_error(bad):
+    with pytest.raises(ValueError):
+        gates.evaluate(bad, {"span": 0.5})
+
+
+def test_reconstruct_rejects_non_string_session():
+    with pytest.raises(ValueError):
+        gates.reconstruct(b"k", [1], [], nonces={"a"})

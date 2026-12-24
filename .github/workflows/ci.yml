@@ -138,3 +138,12 @@ jobs:
                      and all(0 <= i < len(words) and words[i]["admitted"] for i in a["word_indices"])
                      for a in evidence["actions"])
           PY
+      - name: Unmarked clip must be declined with exit code 3
+        if: steps.model_changes.outputs.run == 'true'
+        env:
+          SPAN_GATE_CACHE: ${{ github.workspace }}/cache
+        run: |
+          code=0
+          span-gate --synth P022 --unmarked --json --require-action MUSIC_STOP > /tmp/span-gate-decline.json || code=$?
+          test "$code" -eq 3
+          python -c 'import json; assert json.load(open("/tmp/span-gate-decline.json"))["allowed"] is False'

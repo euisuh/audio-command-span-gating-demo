@@ -84,7 +84,8 @@ def synth(tts, text, voice, speed=1.0):
 
     audio, sr = tts.create(text, voice=voice, speed=speed,
                            lang="en-gb" if voice.startswith("b") else "en-us")
-    assert sr == 24000 and len(audio) and np.max(np.abs(audio)) > 0.01
+    if not (sr == 24000 and len(audio) and np.max(np.abs(audio)) > 0.01):
+        raise RuntimeError("TTS output failed sanity check")
     audio = resample_poly(audio, 2, 3).astype(np.float32)
     return np.pad(audio, (640, 640))
 
