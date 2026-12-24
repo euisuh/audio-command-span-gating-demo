@@ -142,13 +142,18 @@ def word_bounds(n_samples, word, pad=0.05):
     return (a, b) if b > a else None
 
 
-def word_score(p, word):
-    """Use the lower of the padded and unpadded localization quantiles."""
+def word_score(p, word, clip=None):
+    """Use the lower of the padded and unpadded localization quantiles. `clip` limits both spans to a
+    sample range, so trimmed command edges do not score the neighbouring word's watermark."""
     scores = []
     for pad in (0, 0.05):
         span = word_bounds(len(p), word, pad)
         if span is None:
             return None
+        if clip is not None:
+            span = (max(span[0], clip[0]), min(span[1], clip[1]))
+            if span[1] <= span[0]:
+                return None
         scores.append(float(np.quantile(p[span[0]:span[1]], 0.1, method="linear")))
     return min(scores) if np.isfinite(scores).all() else None
 
@@ -212,6 +217,21 @@ def trim_command_span(span, command, n_words, trim=TRIM_SAMPLES):
     start = span[0] + (trim if command["word_indices"][0] > 0 else 0)
     end = span[1] - (trim if command["word_indices"][-1] < n_words - 1 else 0)
     return (start, end) if end - start >= MIN_SPAN else span
+
+
+def command_span_cutoff(rows):
+    """98th of 100 order statistic of the unmarked-command score, over fully unmarked clips and, when
+    present on every row, marked-"please" + unmarked-command clips (the boundary-leak case)."""
+    keys = ["command_only"]
+    if any("prefix_control" in r for r in rows):
+        keys.append("prefix_control")
+    values = []
+    for key in keys:
+        scores = [command_score(r[key]) or 0.0 for r in rows if key in r]
+        if len(scores) != 100 or len(rows) != 100:
+            raise ValueError(f"command_span cutoff needs exactly 100 calibration rows with {key}; got {len(scores)} of {len(rows)}")
+        values.append(sorted(scores)[98])
+    return max(values)
 
 
 def evaluate(inference, thresholds, *, required_action=None, message=None):

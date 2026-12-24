@@ -165,6 +165,9 @@ def main():
         ap.error(str(exc))
     if evidence.get("threshold_source") == "span_fallback":
         print("warning: command_span cutoff missing; using historical span cutoff", file=sys.stderr)
+    if "marked-prefix" not in str(thresholds.get("rule", "")):
+        print("warning: thresholds predate the marked-prefix calibration rule; they admit a large share of "
+              "marked-please + unmarked-command clips (see README)", file=sys.stderr)
     actions = show(evidence, args.json, metadata)
     if args.require_action is not None and (evidence["mode"] == "legacy"
                                             or not any(a["action"] == args.require_action for a in actions)):
@@ -187,6 +190,16 @@ def infer_clip(path):
     detector, asr = P.inference_models()
     inference, _ = P.infer(detector, asr, audio, "span-gate", save=False, command_span=True)
     return inference
+
+
+def gate_action(path, action, thresholds=None):
+    """Tool-call entry point: True only if the clip at `path` carries a complete, watermarked `action`.
+    Any error raises, so callers should treat an exception as "do not act"."""
+    from . import resource
+    from .gates import evaluate as _evaluate
+    if thresholds is None:
+        thresholds = json.loads(resource("results/v4/thresholds.json").read_text())
+    return _evaluate(infer_clip(path), thresholds, required_action=action)["allowed"]
 
 
 def infer_synthetic(spec, mark=True):

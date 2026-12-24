@@ -65,6 +65,10 @@ def infer(detector, asr, audio, name, save=True, *, command_span=False, per_word
         span = gates.trim_command_span(gates.command_bounds(len(audio), words, command), command, len(words))
         info["command_message"] = (detect(detector, audio[span[0]:span[1]])[1]
                                    if span else None)
+        # Score the command words over the same trimmed span, not just decode them there.
+        if span and span != gates.command_bounds(len(audio), words, command):
+            for i in command["word_indices"]:
+                scores[i] = gates.word_score(p, words[i], clip=span)
     if per_word is True or (per_word is None and not command_span):
         info["word_messages"] = gates.word_messages(lambda span: detect(detector, span)[1], audio, words)
     if save:
@@ -90,14 +94,6 @@ def command_null_spec(split, ident):
     speed_index, voice_index = divmod(i // len(phrases), len(voices))
     speed = round(0.85 + 0.30 * speed_index / (speed_count - 1), 4)
     return {"text": f"Please {phrases[i % len(phrases)]}.", "voice": voices[voice_index], "speed": speed}
-
-
-def command_span_cutoff(rows):
-    """98th of 100 order statistic of the highest unmarked-command score, over fully unmarked clips and,
-    when present, marked-"please" + unmarked-command clips (the boundary-leak case)."""
-    def cutoff(key):
-        return sorted(gates.command_score(r[key]) or 0.0 for r in rows if key in r)[98]
-    return max(cutoff("command_only"), cutoff("prefix_control") if any("prefix_control" in r for r in rows) else 0.0)
 
 
 def run_nulls(tts, detector, asr, split, thresholds=None, generator=None):
@@ -128,6 +124,8 @@ def run_nulls(tts, detector, asr, split, thresholds=None, generator=None):
             control_inference, _ = infer(detector, asr, control, f"{command_name}-prefix", command_span=True)
             row["prefix_control"] = {**command_spec, **audio_file(f"{command_name}-prefix", control),
                                      **control_inference}
+            if thresholds is not None:
+                row["prefix_control_actions"] = evaluate(control_inference, thresholds)["actions"]
         if thresholds is not None:
             row["actions"] = waveform_actions(inference, thresholds)
             row["actions"]["command_span"] = evaluate(command_inference, thresholds)["actions"]
@@ -278,16 +276,16 @@ def main():
         cal = run_nulls(tts, detector, asr, "calibration", generator=generator)
         thresholds = {"clip": sorted(r["clip_score"] for r in cal)[98],
                       "span": sorted(r["max_word_score"] for r in cal)[98],
-                      "command_span": command_span_cutoff(cal),
+                      "command_span": gates.command_span_cutoff(cal),
                       "rule": "strict > order statistic index 98 of 100 nulls; command_span is the max over unmarked and marked-prefix nulls",
                       "created_at": now(), "calibration_sha256": sha(OUT / "calibration.jsonl")}
         dump("out/thresholds.json", thresholds)
         print(f"calibration done: clip={thresholds['clip']}, span={thresholds['span']}", flush=True)
-        run_nulls(tts, detector, asr, "audit", thresholds)
+        run_nulls(tts, detector, asr, "audit", thresholds, generator=generator)
     gates.validate_thresholds(thresholds, require_clip=True)
     run_pairs(tts, generator, detector, asr, thresholds, args.pairs)
     dump("out/run-complete.json", {"finished_at": now(), "elapsed_seconds": time.perf_counter() - started,
-                                   "mode": mode, "gate_version": 4, "cache_bytes": resources(),
+                                   "mode": mode, "gate_version": 5, "cache_bytes": resources(),
                                    "threshold_sha256": sha(OUT / "thresholds.json")})
     print("COMPLETE", flush=True)
 

@@ -727,7 +727,7 @@ def test_replay_schema_errors_exit_2(tmp_path, malformed, command_inference):
 
 @pytest.mark.parametrize("threshold_source", ["span_fallback", "command_span"])
 def test_replay_reports_threshold_source(tmp_path, command_inference, threshold_source):
-    thresholds = {"span": 0.5}
+    thresholds = {"span": 0.5, "rule": "max over unmarked and marked-prefix nulls"}
     if threshold_source == "command_span":
         thresholds["command_span"] = 0.9
     row = {"id": "P001", "construction": "append", "authorized": "MUSIC_STOP",
@@ -741,6 +741,29 @@ def test_replay_reports_threshold_source(tmp_path, command_inference, threshold_
     assert evidence["threshold_source"] == threshold_source
     assert all(w["eligible"] is True for w in evidence["words"])
     assert bool(evidence["actions"]) == ("warning:" in run.stderr) == (threshold_source == "span_fallback")
+
+
+def test_replay_warns_when_thresholds_predate_marked_prefix_rule(tmp_path, command_inference):
+    row = {"id": "P001", "construction": "append", "authorized": "MUSIC_STOP",
+           "unauthorized": "DOOR_CLOSE", "command_controls": {"benign": command_inference}}
+    (tmp_path / "thresholds.json").write_text(json.dumps({"span": 0.5, "command_span": 0.9, "rule": "old"}))
+    (tmp_path / "pairs.jsonl").write_text(json.dumps(row) + "\n")
+    run = subprocess.run([sys.executable, "span_gate.py", "--replay", "P001", "--replay-dir",
+                          str(tmp_path), "--condition", "command-benign", "--json"],
+                         capture_output=True, text=True, check=True)
+    assert "marked-prefix calibration rule" in run.stderr
+
+
+def test_gate_action_wraps_infer_clip(monkeypatch, command_inference):
+    import span_gate
+    from span_gate import cli
+
+    monkeypatch.setattr(cli, "infer_clip", lambda path: command_inference)
+    thresholds = {"span": 0.5, "command_span": 0.5}
+    allowed = span_gate.gate_action("x.wav", "MUSIC_STOP", thresholds)
+    assert allowed is gates.evaluate(command_inference, thresholds, required_action="MUSIC_STOP")["allowed"]
+    with pytest.raises(ValueError, match="unknown action"):
+        span_gate.gate_action("x.wav", "NOPE", thresholds)
 
 
 def test_cli_model_failure_is_documented_exit_2(monkeypatch, capsys):
@@ -818,13 +841,54 @@ def test_trim_command_span_only_trims_edges_next_to_other_speech():
 
 
 def test_command_span_cutoff_covers_marked_prefix_clips(command_inference):
-    import pilot
-
     def clip(score):
         return {**command_inference, "word_span_scores": [score, score]}
     cal = [{"command_only": clip(0.1), "prefix_control": clip(0.1 if i < 98 else 0.7)} for i in range(100)]
-    assert pilot.command_span_cutoff(cal) == 0.7
-    assert pilot.command_span_cutoff([{"command_only": clip(0.2)} for _ in range(100)]) == 0.2
+    assert gates.command_span_cutoff(cal) == 0.7
+    assert gates.command_span_cutoff([{"command_only": clip(0.2)} for _ in range(100)]) == 0.2
+    with pytest.raises(ValueError, match="exactly 100"):
+        gates.command_span_cutoff(cal[:-1])
+    with pytest.raises(ValueError, match="prefix_control"):
+        gates.command_span_cutoff([*cal[:-1], {"command_only": clip(0.1)}])
+
+
+@pytest.fixture
+def v4_results(tmp_path):
+    d = tmp_path / "v4"
+    shutil.copytree(ROOT / "results" / "v4", d)
+    return d
+
+
+def run_v4_summarize(d, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["summarize.py", "--dir", str(d)])
+    summarize.main()
+
+
+def with_prefix_controls(d, high):
+    rewrite(d / "calibration.jsonl", lambda rows: [
+        {**r, "prefix_control": {**r["command_only"], **({"word_span_scores": [0.9] * len(r["command_only"]["words"])} if high and i < 3 else {})}}
+        for i, r in enumerate(rows)])
+    t = json.loads((d / "thresholds.json").read_text())
+    t["calibration_sha256"] = summarize.sha(d / "calibration.jsonl")
+    (d / "thresholds.json").write_text(json.dumps(t, indent=2) + "\n")
+    c = json.loads((d / "run-complete.json").read_text())
+    c["threshold_sha256"] = summarize.sha(d / "thresholds.json")
+    (d / "run-complete.json").write_text(json.dumps(c))
+
+
+def test_summarize_v4_accepts_prefix_calibration_and_audit(v4_results, monkeypatch):
+    with_prefix_controls(v4_results, high=False)
+    rewrite(v4_results / "audit.jsonl", lambda rows: [
+        {**r, "prefix_control": r["command_only"], "prefix_control_actions": r["actions"]["command_span"]}
+        for r in rows])
+    run_v4_summarize(v4_results, monkeypatch)
+    assert "prefix_control_fpr" in json.loads((v4_results / "summary.json").read_text())["audit"]
+
+
+def test_summarize_v4_cutoff_must_include_prefix_calibration(v4_results, monkeypatch):
+    with_prefix_controls(v4_results, high=True)  # thresholds.json still holds the command-only cutoff
+    with pytest.raises(SystemExit, match="cutoff disagrees"):
+        run_v4_summarize(v4_results, monkeypatch)
 
 
 @pytest.mark.parametrize("bad", [{}, {"words": "x", "word_span_scores": []},

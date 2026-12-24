@@ -182,8 +182,8 @@ def main():
 
     command_span = completion.get("gate_version") == 3
     arms = [*ARMS, "command_span"] if command_span else ARMS
-    controls = completion.get("gate_version") == 4
-    modern = completion.get("gate_version") in (2, 3, 4) or any(
+    controls = completion.get("gate_version") in (4, 5)
+    modern = completion.get("gate_version") in (2, 3, 4, 5) or any(
         "word_messages" in inference for inference in audit + [r[cond] for r in rows for cond in ("benign", "mixed")])
 
     def check_actions(label, inference, stored, *, require_command=True):
@@ -224,6 +224,8 @@ def main():
             command = r.get("command_only", {})
             if "command_message" not in command or evaluate(command, thresholds)["actions"] != r["actions"].get("command_span"):
                 raise SystemExit(f"{r['id']}: command-only evidence disagrees with the stored decision")
+        if "prefix_control" in r and evaluate(r["prefix_control"], thresholds)["actions"] != r.get("prefix_control_actions"):
+            raise SystemExit(f"{r['id']}: prefix-control evidence disagrees with the stored decision")
         if r["actions"]["signed_chunks"] != []:
             raise SystemExit(f"{r['id']} signed_chunks: null audit action disagrees with input")
         score_clip = r["clip_score"] > thresholds["clip"]
@@ -259,6 +261,10 @@ def main():
             "score_clip_admitted", "score_word_admitted", "exact_clip_admitted", "exact_word_admitted"]}
         result["audit"]["action_fpr"] = {
             arm: binomial([bool(r["actions"][arm]) for r in audit]) for arm in ([*arms, "command_span"] if controls else arms)}
+        if any("prefix_control" in r for r in audit):
+            if not all("prefix_control" in r for r in audit):
+                raise SystemExit("audit.jsonl: prefix_control present on only some rows")
+            result["audit"]["prefix_control_fpr"] = binomial([bool(r["prefix_control_actions"]) for r in audit])
         result["sources"]["audit"] = sha(DIR / "audit.jsonl")
     if command_span:
         result["mixed_command_span_blocks"] = binary([not r["mixed_actions"]["command_span"] for r in rows])
@@ -271,7 +277,7 @@ def main():
             entry["command_controls"] = command_outcomes([r for r in rows if r["construction"] == kind], thresholds)
     if (command_span or controls) and cal:
         scores = [gates.command_score(r["command_only"]) or 0.0 for r in cal]
-        if controls and full and thresholds["command_span"] != sorted(scores)[98]:
+        if controls and full and thresholds["command_span"] != gates.command_span_cutoff(cal):
             raise SystemExit("command_span cutoff disagrees with the calibration scores")
         result["calibration_score_command_span_fpr"] = binomial([
             score > thresholds["command_span"] for score in scores])

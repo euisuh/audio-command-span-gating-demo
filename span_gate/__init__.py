@@ -10,4 +10,4 @@ def resource(name):
 
 
 from .gates import evaluate as evaluate
-from .cli import infer_clip as infer_clip, main as main, read_audio as read_audio
+from .cli import gate_action as gate_action, infer_clip as infer_clip, main as main, read_audio as read_audio
